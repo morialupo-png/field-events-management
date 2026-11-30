@@ -1,0 +1,13 @@
+bin/
+obj/
+*.user
+.vs/
+.vscode/
+node_modules/
+web/dist/
+web/.angular/
+data/
+*.db
+*.db-shm
+*.db-wal
+TestResults/
