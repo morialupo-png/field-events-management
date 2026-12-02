@@ -1,0 +1,23 @@
+{
+  "name": "Field Events (Codespaces demo)",
+  "image": "mcr.microsoft.com/devcontainers/dotnet:1-10.0-noble",
+  "features": {
+    "ghcr.io/devcontainers/features/node:1": { "version": "22" }
+  },
+  "hostRequirements": { "cpus": 2, "memory": "4gb" },
+  "postCreateCommand": "bash scripts/codespaces-setup.sh",
+  "forwardPorts": [4200, 5100, 5200],
+  "portsAttributes": {
+    "4200": { "label": "Web (Angular)", "onAutoForward": "openBrowser" },
+    "5100": { "label": "Server API", "onAutoForward": "silent" },
+    "5200": { "label": "Agent", "onAutoForward": "silent" }
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": ["ms-dotnettools.csdevkit", "angular.ng-template"]
+    },
+    "codespaces": {
+      "openFiles": ["CODESPACES.md"]
+    }
+  }
+}

@@ -37,6 +37,9 @@ FieldEvents.sln
 * Node.js 20.19+ / 22 (ל-Angular 20)
 * SQL Server (מקומי / Docker / LocalDB). **אופציונלי:** אפשר להריץ דמו על SQLite בלי להתקין כלום (ראו למטה)
 
+## הרצה בענן בלי התקנה (GitHub Codespaces)
+Code ← Codespaces ← Create codespace, ואז `bash scripts/run-demo.sh`. הוראות מלאות: [CODESPACES.md](CODESPACES.md)
+
 ## הרצה מהירה
 
 ### 1. תעודת פיתוח (פעם אחת)

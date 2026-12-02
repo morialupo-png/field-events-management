@@ -62,6 +62,12 @@
             },
             "development": {
               "buildTarget": "field-events-web:build:development"
+            },
+            "codespaces": {
+              "buildTarget": "field-events-web:build:development",
+              "proxyConfig": "proxy.codespaces.json",
+              "host": "0.0.0.0",
+              "allowedHosts": [".app.github.dev", "localhost"]
             }
           },
           "defaultConfiguration": "development",

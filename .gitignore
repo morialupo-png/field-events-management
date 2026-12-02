@@ -11,3 +11,6 @@ data/
 *.db-shm
 *.db-wal
 TestResults/
+
+# Codespaces demo data
+.demo/
