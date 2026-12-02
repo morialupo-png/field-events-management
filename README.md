@@ -28,7 +28,8 @@ FieldEvents.sln
 ├── web/                             Angular 20 (Standalone, Signals, Zoneless)
 ├── db/schema.sql                    סקריפט SQL שנוצר מה-Migration (ל-DBA)
 ├── scripts/send-event.(sh|ps1)      סימולציה של מקור חיצוני
-└── docker-compose.yml               SQL Server מקומי
+├── docker-compose.yml               SQL Server מקומי
+└── azure-pipelines.yml              CI/CD ב-Azure DevOps
 ```
 
 ## דרישות מקדימות
@@ -123,7 +124,7 @@ cd web && npx ng build
 
 ## שימוש בכלי AI ומקורות עזר
 
-**כלים:** Claude (Anthropic) כעוזר פיתוח לכתיבת קוד, בדיקות וטיוטת התיעוד. תיעוד רשמי של Microsoft Learn (ASP.NET Core 10, EF Core 10, SignalR) ו-Angular, MDN (Push API, Service Workers) ו-RFC 8030/8292 (Web Push / VAPID).
+**כלים:** אני עובדת באופן שוטף עם ChatGPT ו-Claude. במטלה השתמשתי ב-Claude (Anthropic) כעוזר פיתוח לכתיבת קוד, בדיקות וטיוטת התיעוד. תיעוד רשמי של Microsoft Learn (ASP.NET Core 10, EF Core 10, SignalR) ו-Angular, MDN (Push API, Service Workers) ו-RFC 8030/8292 (Web Push / VAPID).
 
 **מה נבדק, שונה או נדחה מתוך ההצעות:**
 * **Stateless (ספריית State Machine) – נדחה.** 13 מעברים לא מצדיקים תלות. טבלה מפורשת + בדיקה שמוודאת שהטבלה תואמת לתיעוד קריאות יותר ב-Code Review.

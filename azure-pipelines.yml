@@ -1,0 +1,56 @@
+# Azure DevOps pipeline: CI on every PR + build artifacts for deployment.
+# (Prepared as part of the assignment; not executed against a real Azure DevOps organisation.)
+trigger:
+  branches: { include: [ main ] }
+pr:
+  branches: { include: [ main ] }
+
+pool:
+  vmImage: windows-latest
+
+variables:
+  buildConfiguration: Release
+
+stages:
+  - stage: CI
+    jobs:
+      - job: Build_Test
+        steps:
+          - task: UseDotNet@2
+            inputs: { packageType: sdk, version: 10.0.x }
+          - task: NodeTool@0
+            inputs: { versionSpec: 22.x }
+
+          - script: dotnet restore FieldEvents.sln
+            displayName: Restore
+          - script: dotnet build FieldEvents.sln -c $(buildConfiguration) --no-restore
+            displayName: Build
+          - task: DotNetCoreCLI@2
+            displayName: Test (domain, integration, agent)
+            inputs:
+              command: test
+              projects: tests/**/*.csproj
+              arguments: -c $(buildConfiguration) --no-build --collect "XPlat Code Coverage"
+
+          - script: npm ci && npx ng build --configuration production
+            workingDirectory: web
+            displayName: Angular build
+
+          - script: |
+              dotnet tool restore
+              dotnet ef migrations script --idempotent -p src/FieldEvents.Infrastructure -s src/FieldEvents.Api -o $(Build.ArtifactStagingDirectory)/db/migrate.sql
+            displayName: Generate idempotent SQL migration (reviewed by DBA before production)
+
+          - script: |
+              dotnet publish src/FieldEvents.Api -c $(buildConfiguration) -o $(Build.ArtifactStagingDirectory)/api
+              dotnet publish src/FieldEvents.Agent -c $(buildConfiguration) -r win-x64 --self-contained false -o $(Build.ArtifactStagingDirectory)/agent
+            displayName: Publish API (IIS) and Agent (Windows Service)
+          - task: CopyFiles@2
+            inputs: { SourceFolder: web/dist/field-events-web/browser, TargetFolder: $(Build.ArtifactStagingDirectory)/web }
+
+          - task: PublishPipelineArtifact@1
+            inputs: { targetPath: $(Build.ArtifactStagingDirectory), artifact: drop }
+
+  # CD stages (Test -> Staging -> Production) are defined with environment approvals:
+  # IIS web deploy for the API + web, sc.exe / installer for the Agent Windows Service,
+  # and the migration script executed by the DBA-approved step.

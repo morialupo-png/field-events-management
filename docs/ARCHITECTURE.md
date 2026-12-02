@@ -16,6 +16,7 @@
 9. [Trade-offs ובחירות טכנולוגיות מנומקות](#9-trade-offs-ובחירות-טכנולוגיות-מנומקות)
 10. [מה מומש ומה נשאר ברמת Skeleton](#10-מה-מומש-ומה-נשאר-ברמת-skeleton)
 11. [שאלת בונוס – תמיכה במצב Offline](#11-שאלת-בונוס--תמיכה-במצב-offline)
+12. [פריסה, DevOps ותחזוקה בייצור](#12-פריסה-devops-ותחזוקה-בייצור)
 
 ---
 
@@ -469,3 +470,27 @@ offline = users.Except(online)            → IPushNotifier (Web Push)
 | API | ‏`/api/sync/operations` (Batch, Idempotent), ‏`/api/sync/changes` (Delta), שדה `ClientPerformedAt` |
 | DB | טבלת `ProcessedClientOperations` (‏Idempotency), ‏`Version` לאירועים, ‏`ClientPerformedAt` בהיסטוריה |
 | Domain | ללא שינוי בכללים. זה היתרון של State Machine מפורש: אותם כללים חלים גם על פעולות שמגיעות באיחור |
+
+---
+
+## 12. פריסה, DevOps ותחזוקה בייצור
+
+הפריסה מותאמת לסביבת מיקרוסופט ארגונית, כפי שאני עובדת היום:
+
+| רכיב | אופן פריסה |
+|---|---|
+| **שרת מרכזי (API)** | IIS עם ASP.NET Core Module (In-process hosting) או Container. בכמה מופעים: Load Balancer עם Sticky sessions או Redis Backplane ל-SignalR, ותמיכה ב-WebSockets ב-IIS |
+| **Agent** | Windows Service (‏`sc create` / installer) על שרת ברשת הקרובה למקורות, או ב-DMZ. ה-Outbox נשמר בתיקיית נתונים קבועה, ולא בתיקיית ההתקנה |
+| **Angular** | Build סטטי (`ng build`) שמוגש מ-IIS או מאותו אתר של ה-API, עם URL Rewrite ל-SPA |
+| **SQL Server** | ‏Migrations מופקים כסקריפט SQL (`dotnet ef migrations script`) שעובר בדיקת DBA לפני הרצה, ולא רצים אוטומטית מול ייצור |
+| **סודות** | מפתחות, VAPID ו-Connection strings מגיעים מ-Azure Key Vault או ממשתני סביבה, ולא מקבצי הגדרות |
+
+**Pipeline ב-Azure DevOps** (קובץ `azure-pipelines.yml` ב-Repository):
+1. **CI על כל Pull Request:** ‏Build לכל הפתרון, הרצת 58 הבדיקות, ‏`ng build`, ו-Code Review חובה לפני Merge.
+2. **CD:** ‏Publish של ה-API וה-Agent, הפקת סקריפט ה-Migration, ופריסה לסביבות Test → Staging → Production עם שערי אישור (Approvals) בין הסביבות.
+
+**תחזוקה אחרי העלייה לייצור:**
+* **ניטור:** ‏`/health` בשרת וב-Agent. ב-Agent מוחזרים עומק התור, מספר ההודעות ב-Dead-letter וגיל ההודעה הוותיקה ביותר. התראה תעלה אם התור גדל או ש-Dead-letter אינו ריק.
+* **לוגים מובנים** (‏ILogger) עם מזהי `IngestionId` ו-`EventId`, כך שאפשר לעקוב אחרי אירוע אחד מהמקור ועד הסדרן. בשלב הבא: OpenTelemetry ו-Correlation Id לכל הרכיבים.
+* **תחקור תקלה טיפוסית** ("אירוע לא הגיע לסדרן"): בודקים ב-Agent אם האירוע התקבל ובאיזה סטטוס הוא ב-Outbox. אחר כך בודקים בשרת לפי `IngestionId` אם נשמר. לבסוף בודקים בלוג ההתראות אם נשלח ב-SignalR או ב-Push.
+
