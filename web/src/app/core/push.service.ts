@@ -27,6 +27,18 @@ export class PushService {
     if (Notification.permission === 'granted') await this.subscribe(false);
   }
 
+  /**
+   * On logout: unbind this device from the user, so a shared device does not keep receiving the
+   * previous user's notifications (event titles/addresses) after they signed out.
+   * Must run while the token is still valid.
+   */
+  async unbind(): Promise<void> {
+    if (!this.supported || Notification.permission !== 'granted') return;
+    const reg = await navigator.serviceWorker.getRegistration('/push-sw.js');
+    const sub = await reg?.pushManager.getSubscription();
+    if (sub) await firstValueFrom(this.api.deletePushSubscription(sub.endpoint));
+  }
+
   /** Must be called from a user gesture (button click) - browsers block unsolicited prompts. */
   async enable(): Promise<void> {
     await this.subscribe(true);

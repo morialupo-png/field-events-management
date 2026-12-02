@@ -104,3 +104,12 @@ VALUES (N'20261130133150_InitialCreate', N'10.0.15');
 COMMIT;
 GO
 
+BEGIN TRANSACTION;
+CREATE UNIQUE INDEX [IX_Events_SourceId_ExternalId] ON [Events] ([SourceId], [ExternalId]) WHERE [ExternalId] IS NOT NULL;
+
+INSERT INTO [__EFMigrationsHistory] ([MigrationId], [ProductVersion])
+VALUES (N'20261202221325_SourceEventUniqueness', N'10.0.15');
+
+COMMIT;
+GO
+

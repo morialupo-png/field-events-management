@@ -23,6 +23,9 @@ internal sealed class FieldEventRepository(FieldEventsDbContext db) : IFieldEven
     public Task<FieldEvent?> FindByIngestionIdAsync(Guid ingestionId, CancellationToken ct) =>
         db.Events.AsNoTracking().FirstOrDefaultAsync(e => e.IngestionId == ingestionId, ct);
 
+    public Task<FieldEvent?> FindBySourceEventAsync(string sourceId, string externalId, CancellationToken ct) =>
+        db.Events.AsNoTracking().FirstOrDefaultAsync(e => e.SourceId == sourceId && e.ExternalId == externalId, ct);
+
     public async Task<IReadOnlyList<FieldEvent>> ListActiveAsync(CancellationToken ct) =>
         await db.Events.AsNoTracking().Where(e => ActiveStatuses.Contains(e.Status))
             .OrderByDescending(e => e.Priority).ThenBy(e => e.CreatedAt).ToListAsync(ct);

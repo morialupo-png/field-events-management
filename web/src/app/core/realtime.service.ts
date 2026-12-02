@@ -16,12 +16,14 @@ export type ConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 're
 export class RealtimeService {
   private readonly auth = inject(AuthService);
   private connection?: HubConnection;
+  private retryTimer?: ReturnType<typeof setTimeout>;
 
   readonly status = signal<ConnectionStatus>('disconnected');
   readonly notifications$ = new Subject<AppNotification>();
   readonly resynced$ = new Subject<void>();
 
   async start(): Promise<void> {
+    if (!this.auth.isLoggedIn()) return;
     if (this.connection && this.connection.state !== HubConnectionState.Disconnected) return;
 
     this.connection = new HubConnectionBuilder()
@@ -42,11 +44,13 @@ export class RealtimeService {
     } catch (e) {
       this.status.set('disconnected');
       console.error('SignalR connection failed', e);
-      setTimeout(() => this.start(), 5000);
+      // Retry only while still signed in: after logout the token is gone and a retry would loop on 401.
+      if (this.auth.isLoggedIn()) this.retryTimer = setTimeout(() => this.start(), 5000);
     }
   }
 
   async stop(): Promise<void> {
+    clearTimeout(this.retryTimer);
     await this.connection?.stop();
     this.connection = undefined;
   }

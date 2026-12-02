@@ -23,7 +23,7 @@ FieldEvents.sln
 │   └── FieldEvents.Contracts/       חוזה Agent ↔ Server
 ├── tests/
 │   ├── FieldEvents.Domain.Tests/          42 בדיקות: State Machine, הרשאות, היסטוריה
-│   ├── FieldEvents.Api.IntegrationTests/  10 בדיקות: Flow מלא, Idempotency, הרשאות, Presence
+│   ├── FieldEvents.Api.IntegrationTests/  13 בדיקות: Flow מלא, Idempotency, הרשאות, Presence, התראות
 │   └── FieldEvents.Agent.Tests/           6 בדיקות: שרת למטה, Restart, כפילויות, Dead-letter
 ├── web/                             Angular 20 (Standalone, Signals, Zoneless)
 ├── db/schema.sql                    סקריפט SQL שנוצר מה-Migration (ל-DBA)
@@ -89,7 +89,7 @@ dotnet user-secrets set "WebPush:PrivateKey" "<private>"
 
 ## בדיקות
 ```bash
-dotnet test        # 58 בדיקות: Domain, אינטגרציה (API אמיתי in-memory), אמינות Agent
+dotnet test        # 61 בדיקות: Domain, אינטגרציה (API אמיתי in-memory), אמינות Agent
 cd web && npx ng build
 ```
 
@@ -131,6 +131,8 @@ cd web && npx ng build
 * **`rowversion` ל-Concurrency – שונה** ל-`ConcurrencyStamp` (Guid), כי הוא לא נתמך ב-SQLite שבו רצות בדיקות האינטגרציה.
 * **שמירת Priority כמחרוזת – תוקן.** המיון בדשבורד היה אלפביתי ושגוי ("Critical" < "High" < "Low" < "Normal"), ולכן Priority נשמר כ-int בעוד Status נשאר מחרוזת.
 * **מפתחות GUID שנוצרים ב-Domain:** נוסף `ValueGeneratedNever`. בלעדיו EF מתייחס לרשומות היסטוריה חדשות כ-Modified במקום Added.
+* **השוואה לטיוטה מ-ChatGPT:** נוסף Unique על `(SourceId, ExternalId)` בשרת (קו הגנה שני מפני כפילויות, עם בדיקה), ותיעוד של אובדן דיסק ב-Agent, Rotation למפתחות, מדדי ניטור ו-Transactional Outbox בשרת כשלב הבא.
+* **Code Review ותיקונים:** כשל בשליפת נמעני התראה החזיר `500` על פעולה שהצליחה (תוקן + בדיקה); Logout לא ביטל את רישום ה-Push של המכשיר (תוקן); חיבור SignalR חוזר אחרי Logout (תוקן); טעינת טכנאים מיותרת אצל טכנאי אחרי Reconnect (תוקן).
 * **חבילת `Microsoft.AspNetCore.SignalR.Core 1.2.0` – נדחתה** (ישנה). הוחלפה ב-`FrameworkReference` ל-ASP.NET Core.
 * **אזהרות פגיעות ידועות** (SQLitePCLRaw, System.Security.Cryptography.Pkcs) **טופלו** במעבר ל-Central Package Management ועדכון גרסאות.
 * **RabbitMQ בין ה-Agent לשרת – נדחה** לטובת REST + Outbox (נימוק בסעיף 3.5 במסמך הארכיטקטורה). **MediatR – נדחה** (מעט Use cases, רישיון מסחרי בגרסאות חדשות).

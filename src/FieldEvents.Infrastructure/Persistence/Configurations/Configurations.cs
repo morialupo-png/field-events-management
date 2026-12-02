@@ -20,6 +20,9 @@ internal sealed class FieldEventConfiguration : IEntityTypeConfiguration<FieldEv
 
         // Idempotency guarantee at the DB level (last line of defence against duplicate ingestion).
         b.HasIndex(x => x.IngestionId).IsUnique();
+        // Second line of defence: the same source event (SourceId + ExternalId) is stored once even if it
+        // arrives with a new IngestionId (e.g. the Agent's local disk was lost and the source re-sent it).
+        b.HasIndex(x => new { x.SourceId, x.ExternalId }).IsUnique().HasFilter("[ExternalId] IS NOT NULL");
         // Dashboard queries: "all active" and "my events".
         b.HasIndex(x => x.Status);
         b.HasIndex(x => new { x.AssignedTechnicianId, x.Status });

@@ -29,7 +29,7 @@ export class EventsStore {
   constructor() {
     const destroyRef = inject(DestroyRef);
     this.realtime.notifications$.pipe(takeUntilDestroyed(destroyRef)).subscribe(n => this.apply(n));
-    this.realtime.resynced$.pipe(takeUntilDestroyed(destroyRef)).subscribe(() => this.reload());
+    this.realtime.resynced$.pipe(takeUntilDestroyed(destroyRef)).subscribe(() => this.reload(this._technicians().length > 0));
   }
 
   async reload(withTechnicians = true): Promise<void> {

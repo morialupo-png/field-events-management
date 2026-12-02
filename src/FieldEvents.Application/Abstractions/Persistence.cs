@@ -12,6 +12,7 @@ public interface IFieldEventRepository
     Task<FieldEvent?> GetAsync(Guid id, CancellationToken ct);
     Task<FieldEvent?> GetWithDetailsAsync(Guid id, CancellationToken ct);
     Task<FieldEvent?> FindByIngestionIdAsync(Guid ingestionId, CancellationToken ct);
+    Task<FieldEvent?> FindBySourceEventAsync(string sourceId, string externalId, CancellationToken ct);
     Task<IReadOnlyList<FieldEvent>> ListActiveAsync(CancellationToken ct);
     Task<IReadOnlyList<FieldEvent>> ListForTechnicianAsync(Guid technicianId, CancellationToken ct);
     void Add(FieldEvent fieldEvent);

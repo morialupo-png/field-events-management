@@ -76,7 +76,8 @@ export class App {
     if (link) this.router.navigateByUrl(link);
   }
 
-  protected logout(): void {
+  protected async logout(): Promise<void> {
+    await this.push.unbind().catch(err => console.warn('push unbind failed', err));
     this.auth.logout();
   }
 }

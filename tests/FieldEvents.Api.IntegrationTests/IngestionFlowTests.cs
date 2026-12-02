@@ -57,6 +57,23 @@ public sealed class IngestionFlowTests : IClassFixture<ApiFactory>
     }
 
     [Fact]
+    public async Task Same_source_event_with_new_ingestion_id_is_not_duplicated()
+    {
+        // Simulates an Agent that lost its outbox and received the same event again from the source.
+        var first = TestHelpers.NewIngest();
+        var resent = first with { IngestionId = Guid.NewGuid() };
+        var agent = _f.AgentClient();
+
+        var a = await (await agent.PostAsJsonAsync("/api/v1/ingest/events", first)).Content.ReadFromJsonAsync<IngestEventResponse>();
+        var res = await agent.PostAsJsonAsync("/api/v1/ingest/events", resent);
+        var b = await res.Content.ReadFromJsonAsync<IngestEventResponse>();
+
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        Assert.Equal(a!.EventId, b!.EventId);
+        Assert.True(b.Duplicate);
+    }
+
+    [Fact]
     public async Task Ingestion_requires_valid_agent_key()
     {
         var res = await _f.AgentClient("wrong-key").PostAsJsonAsync("/api/v1/ingest/events", TestHelpers.NewIngest());

@@ -158,6 +158,10 @@ namespace FieldEvents.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("AssignedTechnicianId", "Status");
 
+                    b.HasIndex("SourceId", "ExternalId")
+                        .IsUnique()
+                        .HasFilter("[ExternalId] IS NOT NULL");
+
                     b.ToTable("Events", (string)null);
                 });
 

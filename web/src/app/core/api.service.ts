@@ -21,4 +21,5 @@ export class ApiService {
 
   vapidKey() { return this.http.get<{ publicKey: string; enabled: boolean }>('/api/push/vapid-public-key'); }
   savePushSubscription(sub: PushSubscriptionJSON) { return this.http.post<void>('/api/push/subscriptions', sub); }
+  deletePushSubscription(endpoint: string) { return this.http.delete<void>('/api/push/subscriptions', { params: { endpoint } }); }
 }

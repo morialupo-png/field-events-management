@@ -26,7 +26,7 @@ public sealed class IngestEventHandler(
 {
     public async Task<IngestEventResponse> HandleAsync(IngestEventRequest request, string agentId, CancellationToken ct)
     {
-        var existing = await events.FindByIngestionIdAsync(request.IngestionId, ct);
+        var existing = await FindExistingAsync(request, ct);
         if (existing is not null)
         {
             logger.LogInformation("Duplicate ingestion {IngestionId} from agent {AgentId} ignored", request.IngestionId, agentId);
@@ -48,7 +48,7 @@ public sealed class IngestEventHandler(
         catch (DuplicateKeyException)
         {
             // Lost the race with a concurrent retry of the same message - treat as duplicate.
-            var winner = await events.FindByIngestionIdAsync(request.IngestionId, ct)
+            var winner = await FindExistingAsync(request, ct)
                          ?? throw new InvalidOperationException("Duplicate key but event not found.");
             return new IngestEventResponse(winner.Id, Duplicate: true);
         }
@@ -66,6 +66,16 @@ public sealed class IngestEventHandler(
 
         return new IngestEventResponse(fieldEvent.Id, Duplicate: false);
     }
+
+    /// <summary>
+    /// Duplicate = same IngestionId (Agent retry) OR same SourceId + ExternalId (source re-sent the event,
+    /// e.g. after the Agent lost its local disk and generated a new IngestionId). The source id comes from
+    /// the Agent's authenticated source, never from free text typed by the source.
+    /// </summary>
+    private async Task<FieldEvent?> FindExistingAsync(IngestEventRequest request, CancellationToken ct) =>
+        await events.FindByIngestionIdAsync(request.IngestionId, ct)
+        ?? (string.IsNullOrWhiteSpace(request.ExternalId) ? null
+            : await events.FindBySourceEventAsync(request.SourceId, request.ExternalId, ct));
 
     private static EventPriority ParsePriority(string? value) =>
         string.IsNullOrWhiteSpace(value) ? EventPriority.Normal

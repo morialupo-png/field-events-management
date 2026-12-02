@@ -23,7 +23,15 @@ public sealed class NotificationService(
 {
     public async Task NotifyDispatchersAsync(UserNotification notification, CancellationToken ct)
     {
-        var dispatchers = await users.ListByRoleAsync(UserRole.Dispatcher, ct);
+        // Runs after the business transaction committed: a failure to even look up the recipients
+        // must not turn a successful operation into a 500 (the client would retry an action that succeeded).
+        IReadOnlyList<AppUser> dispatchers;
+        try { dispatchers = await users.ListByRoleAsync(UserRole.Dispatcher, ct); }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogError(ex, "Failed to resolve dispatcher recipients for {Type}", notification.Type);
+            return;
+        }
         await NotifyUsersAsync(dispatchers.Select(d => d.Id).ToArray(), notification, ct);
     }
 
@@ -41,7 +49,7 @@ public sealed class NotificationService(
     private async Task SafeAsync(Func<Task> send, string channel)
     {
         try { await send(); }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             logger.LogError(ex, "Failed to deliver notification over {Channel} channel", channel);
         }
