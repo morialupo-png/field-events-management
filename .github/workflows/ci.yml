@@ -51,7 +51,7 @@ jobs:
       - name: Build Angular
         run: npm run build
   ui-tests:
-   permissions:
+    permissions:
       contents: write
     name: Playwright UI Tests
     runs-on: ubuntu-latest
