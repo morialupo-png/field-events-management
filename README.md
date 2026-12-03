@@ -2,7 +2,7 @@
 
 מערכת לניהול אירועי שטח בזמן אמת: **Agent** שקולט אירועים ממקורות שונים, **שרת מרכזי** (ASP.NET Core 10) שמנהל את הלוגיקה, ה-State Machine וההרשאות, ו-**ממשק Angular 20** נפרד לסדרן ולטכנאי, עם עדכונים בזמן אמת (SignalR) והתראות גם כשהדפדפן סגור (Web Push).
 
-📐 **מסמך ארכיטקטורה מלא, כולל נימוקים ו-Trade-offs:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+📐 **מסמך ארכיטקטורה מלא, כולל נימוקים ו-Trade-offs:** [PDF](docs/Submission-82-2026.pdf) · [Word](docs/Submission-82-2026.docx) · [Markdown](docs/ARCHITECTURE.md)
 
 | מסך סדרן – אירוע חדש נכנס בזמן אמת | מסך טכנאי – טיפול באירוע |
 |---|---|
@@ -46,6 +46,7 @@ Code ← Codespaces ← Create codespace, ואז `bash scripts/run-demo.sh`. ה�
 ```bash
 dotnet dev-certs https --trust
 ```
+בלינוקס צריך גם `export SSL_CERT_DIR="$HOME/.aspnet/dev-certs/trust:/usr/lib/ssl/certs"` בטרמינל של ה-Agent, אחרת ה-Agent לא סומך על תעודת ה-API (האירועים ממתינים בתור עד שזה מתוקן).
 
 ### 2. מסד נתונים
 **אפשרות א' – SQL Server (ברירת המחדל):**
@@ -92,9 +93,15 @@ dotnet user-secrets set "WebPush:PrivateKey" "<private>"
 
 ## בדיקות
 ```bash
-dotnet test        # 61 בדיקות: Domain, אינטגרציה (API אמיתי in-memory), אמינות Agent
+dotnet test        # 62 בדיקות: Domain, אינטגרציה (API אמיתי in-memory), אמינות Agent
 cd web && npx ng build
 ```
+בדיקות האינטגרציה רצות כברירת מחדל על SQLite. להרצה מול SQL Server (כל בדיקה יוצרת מסד זמני דרך ה-Migrations ומוחקת אותו):
+```bash
+export FE_TEST_SQLSERVER="Server=localhost,1433;User Id=sa;Password=FieldEvents#2026;TrustServerCertificate=True"
+dotnet test tests/FieldEvents.Api.IntegrationTests
+```
+צילומי הרצה (בדיקות, מסך סדרן, התאוששות אחרי נפילת ה-API, האירועים ב-SQL Server, Docker) נמצאים ב-`docs/evidence`.
 
 ## משתמשי דמו
 | משתמש | תפקיד | סיסמה |
@@ -135,11 +142,10 @@ cd web && npx ng build
 * **שמירת Priority כמחרוזת – תוקן.** המיון בדשבורד היה אלפביתי ושגוי ("Critical" < "High" < "Low" < "Normal"), ולכן Priority נשמר כ-int בעוד Status נשאר מחרוזת.
 * **מפתחות GUID שנוצרים ב-Domain:** נוסף `ValueGeneratedNever`. בלעדיו EF מתייחס לרשומות היסטוריה חדשות כ-Modified במקום Added.
 * **השוואה לטיוטה מ-ChatGPT:** נוסף Unique על `(SourceId, ExternalId)` בשרת (קו הגנה שני מפני כפילויות, עם בדיקה), ותיעוד של אובדן דיסק ב-Agent, Rotation למפתחות, מדדי ניטור ו-Transactional Outbox בשרת כשלב הבא.
-* **Code Review ותיקונים:** כשל בשליפת נמעני התראה החזיר `500` על פעולה שהצליחה (תוקן + בדיקה); Logout לא ביטל את רישום ה-Push של המכשיר (תוקן); חיבור SignalR חוזר אחרי Logout (תוקן); טעינת טכנאים מיותרת אצל טכנאי אחרי Reconnect (תוקן).
+* **Code Review ותיקונים:** כשל בשליפת נמעני התראה החזיר `500` על פעולה שהצליחה (תוקן + בדיקה); Logout לא ביטל את רישום ה-Push של המכשיר (תוקן); חיבור SignalR חוזר אחרי Logout (תוקן); טעינת טכנאים מיותרת אצל טכנאי אחרי Reconnect (תוקן); חיבור SignalR פתוח לא נסגר כשתוקף הטוקן פג (תוקן + בדיקה).
 * **חבילת `Microsoft.AspNetCore.SignalR.Core 1.2.0` – נדחתה** (ישנה). הוחלפה ב-`FrameworkReference` ל-ASP.NET Core.
 * **אזהרות פגיעות ידועות** (SQLitePCLRaw, System.Security.Cryptography.Pkcs) **טופלו** במעבר ל-Central Package Management ועדכון גרסאות.
 * **RabbitMQ בין ה-Agent לשרת – נדחה** לטובת REST + Outbox (נימוק בסעיף 3.5 במסמך הארכיטקטורה). **MediatR – נדחה** (מעט Use cases, רישיון מסחרי בגרסאות חדשות).
 * **SQLite לא תומך ב-`ORDER BY DateTimeOffset`** – התגלה בבדיקות אינטגרציה ותוקן בהמרה לספק SQLite בלבד.
-* כל ה-Flow הורץ בפועל בדפדפן (Playwright): מקור → Agent → שרת → סדרן ב-~83ms, כולל כפילות (`200 duplicate`) ומפתח שגוי (`401`). במהלך ההרצה, תקלת TLS בין ה-Agent לשרת הדגימה בפועל שה-Outbox שומר את האירוע ומוסר אותו אחרי Restart.
+* **הרצה מלאה מול SQL Server 2022 (Docker):** ה-Migrations, כל הבדיקות, וה-Flow בדפדפן (Playwright): מקור → Agent → שרת → מסך הסדרן בלי רענון, כולל כפילות (`duplicate`), מפתח שגוי (`401`) וקליטה אחרי שה-API חזר לפעול. צילומים ב-`docs/evidence`.
 
-<!-- TODO (מוריה): לפני ההגשה, עברי על הרשימה, מחקי מה שלא בדקת בעצמך והוסיפי שינויים שעשית. -->

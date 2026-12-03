@@ -1,506 +1,496 @@
-# מסמך ארכיטקטורה – Field Event Management System
+# <span dir="rtl">מסמך ארכיטקטורה – Field Event Management System</span>
 
-> מערכת מרכזית לניהול אירועי שטח בזמן אמת: מרגע כניסת האירוע ממקור חיצוני ועד לסגירתו, עם תקשורת רציפה בין הסדרן לטכנאי.
->
-> טכנולוגיות: **.NET 10 (ASP.NET Core, EF Core 10), Angular 20, SQL Server, SignalR, Web Push**.
+<span dir="rtl">מטלת בית, מכרז 82-2026 · מוריה ויזל. המבנה לפי סעיף 7א
+במטלה. כל רכיב מסומן כממומש או כמתוכנן, ותוצאות מופיעות רק אם הורצו
+בפועל.</span>
 
-## תוכן עניינים
-1. [תרשים ארכיטקטורה](#1-תרשים-ארכיטקטורה)
-2. [רכיבי המערכת ותפקידם](#2-רכיבי-המערכת-ותפקידם)
-3. [ה-Agent – קליטת אירועים ותקשורת עם השרת](#3-ה-agent--קליטת-אירועים-ותקשורת-עם-השרת)
-4. [State Machine של אירוע](#4-state-machine-של-אירוע)
-5. [מודל נתונים](#5-מודל-נתונים)
-6. [אבטחה ואימות](#6-אבטחה-ואימות)
-7. [התנהגות כאשר רכיב אינו זמין](#7-התנהגות-כאשר-רכיב-אינו-זמין)
-8. [תקשורת בזמן אמת והתראות – שני מצבים](#8-תקשורת-בזמן-אמת-והתראות--שני-מצבים)
-9. [Trade-offs ובחירות טכנולוגיות מנומקות](#9-trade-offs-ובחירות-טכנולוגיות-מנומקות)
-10. [מה מומש ומה נשאר ברמת Skeleton](#10-מה-מומש-ומה-נשאר-ברמת-skeleton)
-11. [שאלת בונוס – תמיכה במצב Offline](#11-שאלת-בונוס--תמיכה-במצב-offline)
-12. [פריסה, DevOps ותחזוקה בייצור](#12-פריסה-devops-ותחזוקה-בייצור)
+## <span dir="rtl">תקציר</span>
 
----
+<span dir="rtl">המערכת מורכבת משלושה רכיבים: **Agent** שקולט אירועים
+ממקורות שונים, **שרת מרכזי** (ASP.NET Core 10, ‏EF Core, ‏SQL Server)
+שמנהל את הלוגיקה, וממשק **Angular 20** נפרד לסדרן ולטכנאי.</span>
 
-## 1. תרשים ארכיטקטורה
+<span dir="rtl">ה-Flow הנדרש (מקור → Agent → שרת → מסד נתונים → התראה
+לסדרן) ממומש. בפתרון 62 בדיקות אוטומטיות (dotnet test), וכולן עוברות,
+כולל בדיקות האינטגרציה מול SQL Server 2022.</span>
 
-```mermaid
-flowchart LR
-    subgraph Sources["מקורות חיצוניים"]
-        S1["חיישנים / Gateway<br/>(Webhook)"]
-        S2["מערכת חיצונית<br/>(Webhook)"]
-        S3["מקור Pull<br/>(Polling / MQTT – IEventSource)"]
-    end
+| <span dir="rtl">הבעיה היום</span>            | <span dir="rtl">מה המערכת חייבת לספק</span>                              | <span dir="rtl">סעיף</span> |
+|----------------------------------------------|--------------------------------------------------------------------------|-----------------------------|
+| <span dir="rtl">תיאום טלפוני ועיכובים</span> | <span dir="rtl">התראה מיידית, גם כשהדפדפן סגור</span>                    | 2.1                         |
+| <span dir="rtl">אובדן מידע</span>            | <span dir="rtl">שמירה לפני אישור, ניסיונות חוזרים ומניעת כפילויות</span> | 3, 7                        |
+| <span dir="rtl">חוסר שקיפות</span>           | <span dir="rtl">מצב ברור לכל אירוע והיסטוריה מלאה</span>                 | 4, 5                        |
+| <span dir="rtl">מקורות שונים</span>          | <span dir="rtl">נקודת קליטה אחת עם אימות לכל מקור</span>                 | 3                           |
 
-    subgraph AgentHost["Agent (.NET 10 Worker + Kestrel)"]
-        WH["Webhook Endpoint<br/>POST /sources/{id}/events<br/>אימות X-Source-Key"]
-        SR["SourceRegistry<br/>(מקורות Pull)"]
-        IN["EventIntake<br/>ולידציה + נרמול"]
-        OB[("Outbox<br/>SQLite – WAL")]
-        FW["OutboxForwarder<br/>Retry + Backoff + Dead-letter"]
-        WH --> IN
-        SR --> IN
-        IN --> OB
-        OB --> FW
-    end
+<span dir="rtl">**עיקרון מנחה:** ההודעות קטנות, אבל המטלה לא מגדירה את
+התדירות שלהן. לכן בחרתי בפתרון הפשוט שעונה על דרישות האמינות, והשארתי
+נקודות הרחבה ברורות למקרה שהעומס יגדל.</span>
 
-    subgraph Server["שרת מרכזי (ASP.NET Core 10)"]
-        API["REST API<br/>Minimal APIs"]
-        ING["IngestEventHandler<br/>Idempotency"]
-        DOM["Domain<br/>FieldEvent + State Machine"]
-        NS["NotificationService<br/>ניתוב ערוצים"]
-        HUB["SignalR Hub<br/>+ Presence"]
-        WP["WebPushNotifier<br/>(VAPID)"]
-        API --> ING --> DOM
-        API --> DOM
-        ING --> NS
-        NS --> HUB
-        NS --> WP
-    end
+# <span dir="rtl">חלק א' – מסמך ארכיטקטורה</span>
 
-    DB[("SQL Server")]
-    PS["Push Service של הדפדפן<br/>(FCM / Mozilla / Apple)"]
+## <span dir="rtl">1. תרשים ארכיטקטורה</span>
 
-    subgraph Clients["Angular 20 (Desktop / Tablet / Mobile)"]
-        D["ממשק סדרן"]
-        T["ממשק טכנאי"]
-        SW["Service Worker<br/>push-sw.js"]
-    end
+<img src="architecture-media/image1.png" style="width:6in;height:4.75893in"
+alt="תרשים 1 · ארכיטקטורת המערכת" />
 
-    S1 & S2 -- HTTPS --> WH
-    S3 -. pull .-> SR
-    FW -- "HTTPS POST /api/v1/ingest/events<br/>X-Agent-Id / X-Agent-Key" --> API
-    DOM <--> DB
-    HUB -- "WSS (משתמש מחובר)" --> D & T
-    D & T -- "HTTPS REST + JWT" --> API
-    WP -- "Web Push (מוצפן)" --> PS --> SW
-```
+תרשים 1 · ארכיטקטורת המערכת
 
-**ה-Flow שמומש מקצה לקצה (בצבע הנתיב העיקרי):**
+<span dir="rtl">מקורות חיצוניים מגיעים רק ל-Agent. ה-Agent פונה לשרת
+בחיבור יוצא, והשרת מעדכן משתמש מחובר ב-SignalR, ומשתמש שהדפדפן שלו סגור
+דרך Web Push.</span>
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant Src as מקור חיצוני
-    participant Ag as Agent
-    participant Ob as Outbox (SQLite)
-    participant Api as שרת מרכזי
-    participant Db as SQL Server
-    participant Hub as SignalR / Web Push
-    participant Disp as סדרן (Angular)
+## <span dir="rtl">2. רכיבי המערכת ותפקידם</span>
 
-    Src->>Ag: POST /sources/sensor-gateway/events (X-Source-Key)
-    Ag->>Ag: אימות מקור + ולידציה
-    Ag->>Ob: INSERT (IngestionId חדש, dedup לפי SourceId+ExternalId)
-    Ag-->>Src: 202 Accepted {ingestionId}
-    Ob->>Api: POST /api/v1/ingest/events (X-Agent-Key)
-    Api->>Db: האם IngestionId קיים? אם לא – INSERT Event + History
-    Api-->>Ob: 201 Created (או 200 Duplicate)
-    Ob->>Ob: Status = Delivered
-    Api->>Hub: NotifyDispatchers(EventCreated)
-    alt הסדרן מחובר
-        Hub->>Disp: SignalR "notification" (מתעדכן מיידית ב-UI)
-    else הדפדפן סגור
-        Hub->>Disp: Web Push → Service Worker → התראת מערכת הפעלה
-    end
-```
+| <span dir="rtl">רכיב</span> | <span dir="rtl">אחריות</span>                                          | <span dir="rtl">לא באחריותו</span>                  |
+|-----------------------------|------------------------------------------------------------------------|-----------------------------------------------------|
+| **Agent**                   | <span dir="rtl">קליטה, אימות מקורות, תקינות, שמירה ושליחה אמינה</span> | <span dir="rtl">לוגיקה עסקית, הרשאות משתמשים</span> |
+| **Domain**                  | State Machine, כללי הרשאה לפי תפקיד ובעלות, היסטוריה                   | <span dir="rtl">מסד נתונים, HTTP</span>             |
+| **Application**             | <span dir="rtl">תרחישים (קליטה, הקצאה, העברה), מדיניות התראות</span>   | <span dir="rtl">פרטי EF, SignalR ו-Push</span>      |
+| **Infrastructure**          | EF Core ו-SQL Server, Web Push, מעקב חיבורים                           | <span dir="rtl">כללים עסקיים</span>                 |
+| **API**                     | Endpoints, אימות JWT ומפתח Agent, SignalR Hub                          | <span dir="rtl">כללים עסקיים</span>                 |
+| **Angular**                 | <span dir="rtl">מסך נפרד לסדרן ולטכנאי, קבלת עדכונים</span>            | <span dir="rtl">אכיפת הרשאות (האכיפה בשרת)</span>   |
 
-בהרצה מקומית נמדד זמן של כ-**83ms** מרגע שליחת ה-Webhook ל-Agent ועד שהאירוע הופיע במסך הסדרן (צילום מסך: `docs/screenshots/dispatcher-new-event.png`).
+<span dir="rtl">**למה Clean Architecture:** ה-State Machine וכללי ההרשאה
+נמצאים ב-Domain בלי תלות בתשתית, ולכן נבדקים בבדיקות יחידה פשוטות. המחיר
+הוא יותר פרויקטים, וזה משתלם במערכת שתתוחזק שנים.</span>
 
----
+### <span dir="rtl">2.1 תקשורת בזמן אמת מול התראות למשתמש לא מחובר</span>
 
-## 2. רכיבי המערכת ותפקידם
+<img src="architecture-media/image2.png" style="width:6in;height:3.75in"
+alt="תרשים 2 · בחירת ערוץ ההתראה" />
 
-| רכיב | פרויקט | אחריות | **לא** באחריותו |
-|---|---|---|---|
-| **Agent** | `FieldEvents.Agent` | חשיפה למקורות, אימות מקורות, ולידציה ונרמול, שמירה עמידה (Outbox), העברה אמינה לשרת | לוגיקה עסקית, הרשאות משתמשים, החלטה למי להודיע |
-| **Contracts** | `FieldEvents.Contracts` | חוזה ה-Wire בין Agent לשרת (`IngestEventRequest`) – assembly קטן ששני הצדדים מקמפלים מולו | – |
-| **Domain** | `FieldEvents.Domain` | ישויות (`FieldEvent`, `AppUser`...), State Machine, כללי הרשאה לפי תפקיד ובעלות. ללא תלות בתשתית | I/O, DB, HTTP |
-| **Application** | `FieldEvents.Application` | Use Cases (קליטה, הקצאה, העברה, שאילתות), ממשקי Ports (Repositories, Notifiers, Presence), מדיניות ניתוב התראות | פרטי EF/SignalR/WebPush |
-| **Infrastructure** | `FieldEvents.Infrastructure` | EF Core + SQL Server, Repositories, Migrations, Web Push, Presence tracker | כללים עסקיים |
-| **Api** | `FieldEvents.Api` | Composition root, Endpoints, אימות (JWT + Agent key), Authorization policies, SignalR Hub, מיפוי שגיאות ל-ProblemDetails | כללים עסקיים |
-| **Web** | `web/` (Angular 20) | ממשק נפרד לסדרן ולטכנאי, SignalR client, Service Worker ל-Push | אכיפת הרשאות (רק הסתרת כפתורים – האכיפה בשרת) |
+תרשים 2 · בחירת ערוץ ההתראה
 
-**כיוון התלויות** (Clean Architecture): `Api → Infrastructure → Application → Domain`. ה-Domain לא מכיר אף אחד, ולכן ה-State Machine נבדק בבדיקות יחידה טהורות ללא Mock-ים.
+|                                          | <span dir="rtl">מצב א' – דפדפן פתוח</span>          | <span dir="rtl">מצב ב' – דפדפן סגור</span>                       |
+|------------------------------------------|-----------------------------------------------------|------------------------------------------------------------------|
+| <span dir="rtl">טכנולוגיה</span>         | SignalR (WebSocket)                                 | Web Push עם VAPID ו-Service Worker                               |
+| <span dir="rtl">מי מחזיק את הערוץ</span> | <span dir="rtl">השרת שלנו</span>                    | <span dir="rtl">שירות ה-Push של הדפדפן</span>                    |
+| <span dir="rtl">מה המשתמש רואה</span>    | <span dir="rtl">עדכון מסך מיידי בלי רענון</span>    | <span dir="rtl">התראת מערכת. לחיצה פותחת את המסך הרלוונטי</span> |
+| <span dir="rtl">המצב נשמר ב</span>       | <span dir="rtl">זיכרון השרת (חיבורים פתוחים)</span> | <span dir="rtl">טבלת PushSubscriptions</span>                    |
 
----
+- <span dir="rtl">**כיצד נשמר ה-Subscription:** המשתמש מאשר התראות,
+  הדפדפן יוצר Subscription, והוא נשמר בשרת מול המשתמש המחובר: Endpoint,
+  P256dh, Auth. למשתמש אחד יכולים להיות כמה מכשירים. ביציאה מהמערכת
+  המכשיר מנותק מהמשתמש. אם ספק ה-Push מחזיר 404 או 410, ה-Subscription
+  נמחק.</span>
 
-## 3. ה-Agent – קליטת אירועים ותקשורת עם השרת
+- <span dir="rtl">**כיצד השרת יודע באיזה מצב כל משתמש:** ה-Hub מעדכן את
+  IPresenceTracker בכל חיבור וניתוק. הוא מחזיק מפה של משתמש לרשימת
+  החיבורים שלו (כמה לשוניות או מכשירים). משתמש עם חיבור פתוח אחד לפחות
+  נחשב מחובר. זה גם מה שמציג לסדרן מי מהטכנאים מחובר.</span>
 
-### 3.1 צורת המימוש שנבחרה
-**.NET 10 Worker Service עם Kestrel מובנה** – תהליך אחד שמריץ:
-* **Kestrel** – endpoint ‏HTTPS לקבלת אירועים ממקורות מסוג Push (Webhooks).
-* **`SourceRegistry`** (BackgroundService) – מריץ לולאה מבודדת לכל מקור מסוג Pull (`IEventSource`). מקור שקורס מופעל מחדש אחרי השהיה, ואינו משפיע על מקורות אחרים.
-* **`OutboxForwarder`** (BackgroundService) – מרוקן את ה-Outbox לשרת.
+- <span dir="rtl">**המעבר בין המצבים:** קוד עסקי קורא רק
+  ל-NotificationService, שמחליט לכל נמען: מחובר מקבל SignalR, לא מחובר
+  מקבל Push. כשהדפדפן נפתח מחדש, המסך נטען מה-API, וכך שום אירוע לא
+  נעלם.</span>
 
-אותו Binary רץ כ-**Windows Service** (`UseWindowsService`), כ-**systemd unit** (`UseSystemd`) או כ-**Container**, בלי שינוי קוד.
+- <span dir="rtl">**מגבלות:** "מחובר" אינו הוכחת מסירה. ברגע המעבר בין
+  מחובר ללא מחובר ייתכן מרוץ. בייצור: אישור קבלה (ACK) מהלקוח, Push אם
+  לא התקבל אישור תוך זמן קצוב, ומזהה התראה כדי שלא תוצג פעמיים (מתוכנן).
+  גוף ה-Push כולל היום כותרת קצרה; בייצור עדיף טקסט כללי, והפרטים נטענים
+  אחרי כניסה (מתוכנן). מעקב החיבורים נמצא בזיכרון של שרת אחד. בכמה שרתים
+  יידרש Redis (מתוכנן).</span>
 
-### 3.2 חלופות שנשקלו למימוש ה-Agent
+<span dir="rtl">**ממומש:** מצב א' ממומש ונבדק. מצב ב' ממומש בקוד מקצה
+לקצה, אבל מסירה בפועל לדפדפן סגור לא נבדקה.</span>
 
-| חלופה | יתרונות | חסרונות | החלטה |
-|---|---|---|---|
-| **‏.NET Worker Service + Kestrel** | אותה שפה וכלים כמו השרת (צוות אחד, Code Review אחיד, שיתוף `Contracts`), ביצועים גבוהים, תמיכה מובנית ב-Windows Service/systemd, DI/Logging/Config זהים לשרת | Footprint גדול מעט יותר מסקריפט | **נבחר** |
-| **Python (FastAPI + asyncio)** | מהיר לכתיבה, ספריות רבות ל-IoT/MQTT | Stack נוסף לתחזוקה ולאבטחה, אין שיתוף חוזים מקומפל, פריסה כ-Service בווינדוס פחות טבעית בסביבה מיקרוסופטית | נדחה – מוסיף מורכבות תפעולית בלי יתרון מהותי לנפח קטן של הודעות קצרות |
-| **Azure Functions / Serverless** | סקיילינג אוטומטי, ללא ניהול שרתים | תלות בענן (לא תמיד אפשרי במשרד ממשלתי / רשת סגורה), Cold start, קשה להריץ ליד חיישנים ברשת מקומית | נדחה |
-| **לשלב את ה-Agent בתוך השרת המרכזי** | פחות רכיבים | אין בידוד: עומס/תקלה במקור פוגע בשרת; אי אפשר להציב Agent ברשת קרובה למקורות (DMZ / אתר מרוחק) | נדחה – ההפרדה היא דרישה וגם יתרון אבטחתי |
+## 3. Agent מרכזי – איסוף והעברת אירועים
 
-### 3.3 כיצד נחשף ה-Agent לעולם החיצוני
-* **מקורות Push** (רוב המקרים): `POST https://agent-host/sources/{sourceId}/events` עם Header ‏`X-Source-Key`.
-  * תשובות: `202 Accepted` = נשמר בדיסק ויימסר; `200` = כפילות (אותו `ExternalId` כבר התקבל); `400` = לא תקין; `401` = מקור/מפתח לא מוכר; `429` = חריגה מ-Rate limit של המקור.
-* **מקורות Pull**: מחלקה שמממשת `IEventSource` (דוגמה: `SimulatedSensorSource`), שמתשאלת מערכת חיצונית או מאזינה ל-MQTT/Serial.
-* פורמט קנוני אחד (`SourceEventPayload`). מקור בפורמט שונה מקבל Adapter קטן, ושאר ה-Pipeline משותף.
+### <span dir="rtl">3.1 צורת המימוש והארכיטקטורה</span>
 
-### 3.4 כיצד מחברים מקור חדש בקלות
-* **מקור Webhook – אפס קוד:** מוסיפים רשומה לקונפיגורציה:
-  ```json
-  { "Id": "municipal-crm", "Type": "Webhook", "Enabled": true, "ApiKeyHash": "<SHA-256 של המפתח>" }
-  ```
-  ומעבירים למקור את המפתח עצמו בערוץ מאובטח. בשרת המרכזי לא משנים דבר.
-* **החלפת מפתח (Rotation) בלי השבתה:** בייצור כל מקור יחזיק שני Hash פעילים בתקופת המעבר (ישן וחדש). מוסיפים את החדש, מעדכנים את המקור, ואז מוחקים את הישן. כשמספר המקורות גדל, ההגדרה עוברת מקובץ קונפיגורציה לטבלת `Sources` עם ממשק ניהול.
-* **מקור Pull – מחלקה אחת:** מממשים `IEventSource` ורושמים ב-DI (`AddSingleton<IEventSource, MySource>()`). האימות, ה-Outbox, ה-Retry והניטור נשארים כמו שהם (עקרון Open/Closed).
+<span dir="rtl">בחרתי בשירות עצמאי המבוסס על .NET 10 Worker Service
+בשילוב Kestrel, המאפשר קליטת בקשות HTTP ועבודה רציפה ברקע. בפריסה מוצעת
+בסביבה ארגונית, השירות ירוץ כ-Windows Service באזור DMZ, עם הפעלה
+אוטומטית לאחר אתחול. השרת המרכזי ו-SQL Server יישארו ברשת הפנימית. ככל
+שקיימת שדרת מידע או API Gateway, השירות ישתלב מאחוריהם.</span>
 
-### 3.5 מנגנון התקשורת בין ה-Agent לשרת – והנימוק
-**נבחר: HTTPS REST (`POST /api/v1/ingest/events`) + Outbox מקומי עמיד + Idempotency Key.**
+<span dir="rtl">הרחבה: צינור קליטה משותף לבדיקת תקינות, נרמול, שמירה
+ושליחה, עם מתאמים למקורות שונים. אמינות: שמירה מקומית עמידה לפני אישור
+קליטה. תחזוקה: חוזה הודעה משותף, הפרדת רכיבים, אחידות טכנולוגית עם השרת
+וניטור עצמאי.</span>
 
-| חלופה | יתרונות | חסרונות |
-|---|---|---|
-| **REST/HTTPS + Outbox (נבחר)** | פשוט, עובר כל Firewall/Proxy ארגוני, קל לניטור ולדיבוג (curl), השרת כבר ASP.NET Core, סטטוס HTTP מבחין בין שגיאה זמנית לקבועה | Request לכל אירוע (זניח בנפח הנתון: הודעות קטנות) |
-| **Message Broker** ‏(RabbitMQ / Azure Service Bus / Kafka) | Decoupling מלא, Buffer מרכזי, Fan-out | רכיב תשתית נוסף להתקנה, אבטחה, HA וגיבוי. ה-Agent עדיין צריך Buffer מקומי למקרה שה-Broker לא זמין. Overkill לנפח קטן |
-| **gRPC (Streaming)** | יעיל, חוזה חזק | פחות ידידותי ל-Proxy ארגוני ול-Load balancer, קשה יותר לדיבוג, אין יתרון ממשי בהודעות קטנות ונדירות יחסית |
-| **SignalR מה-Agent לשרת** | כבר קיים בשרת | מיועד ל-Push לשרת→לקוח. אין אישור מסירה מובנה ברמת ההודעה, ומערבב ערוצי Agent ו-UI |
+מקורות חיצוניים: חיישנים \| מערכות \| דיווח ידני  
+↓ HTTPS / Gateway (אם קיים)  
+Agent — קליטה, אימות, נרמול, SQLite Outbox, Retry  
+↓ HTTPS REST  
+Backend פנימי — לוגיקה עסקית, SQL Server, התראות
 
-**הנימוק:** הדרישה המרכזית היא **"אירוע לא נאבד"**, לא Throughput. את זה משיגים ב-Outbox מקומי ובאידמפוטנטיות, וכך הערוץ עצמו יכול להיות הפשוט והאמין ביותר. אם בעתיד יגדל הנפח או יידרשו כמה צרכנים (BI, מערכות נוספות), מחליפים את `CentralServerClient` בשולח ל-Broker, וה-Outbox וה-Intake נשארים.
+### <span dir="rtl">3.2 חלופות טכנולוגיות שנשקלו</span>
 
-### 3.6 גבולות אחריות Agent ↔ שרת
-* **ה-Agent אחראי על:** "מי המקור ואם הוא אמיתי" (אימות מקור), תקינות מבנית, מניעת כפילויות מאותו מקור, ושמירה עד מסירה.
-* **השרת אחראי על:** "מי ה-Agent" (אימות Agent), Idempotency סופית, כל הלוגיקה העסקית, הרשאות משתמשים, היסטוריה והתראות.
-* **השרת לא מכיר את מפתחות המקורות.** הוא סומך על Agent מאומת שמעיד על `SourceId`. כך החלפת מפתח של מקור לא נוגעת בשרת, ו-Agent שנפרץ מוגבל למה שה-Agent עצמו מורשה.
+| <span dir="rtl">חלופה</span>  | <span dir="rtl">יתרון מרכזי</span>                                | <span dir="rtl">החלטה ונימוק</span>                                                                                                    |
+|-------------------------------|-------------------------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------|
+| .NET Worker + Kestrel         | <span dir="rtl">שירות רציף, פריסה עצמאית ואחידות עם השרת</span>   | <span dir="rtl">נבחר: מתאים גם לרשת פנימית ללא תלות בענן.</span>                                                                       |
+| Azure Functions + Service Bus | <span dir="rtl">תורים, ניטור והתאמה לעומס בשירותים מנוהלים</span> | <span dir="rtl">לא נבחר: לא הוגדרה תשתית ענן מאושרת. המטלה מגדירה שירות הרץ ברציפות, ו-Functions פועלות בעיקר בהפעלה לפי אירוע.</span> |
+| Python + FastAPI              | <span dir="rtl">גמישות וספריות אינטגרציה</span>                   | <span dir="rtl">לא נבחר: סביבת תחזוקה נוספת ללא יתרון מובהק לדרישות.</span>                                                            |
 
-### 3.7 אמינות – At-least-once + Idempotency = Effectively-once
-1. ה-Agent מחזיר `202` למקור **רק אחרי** שהשורה נכתבה לדיסק (SQLite ב-`WAL` + `synchronous=FULL`).
-2. לכל אירוע נוצר `IngestionId` (‏GUID v7) **פעם אחת**, בזמן הקליטה, ונשלח בכל ניסיון חוזר.
-3. השרת בודק אם ה-`IngestionId` קיים. קיים: מחזיר `200 Duplicate` עם אותו `EventId`. בנוסף יש **Unique Index** על `IngestionId` שמגן מפני Race בין שני ניסיונות מקבילים (חריגת Unique → מטופלת כ-Duplicate).
-   **קו הגנה שני בשרת:** Unique Index מסונן על `(SourceId, ExternalId)`. אם אותו אירוע מגיע עם `IngestionId` חדש (למשל דיסק ה-Agent אבד והמקור שלח שוב, או שני Agents קיבלו אותו אירוע), השרת מזהה אותו כאותו אירוע ולא יוצר כפילות (בדיקה `Same_source_event_with_new_ingestion_id_is_not_duplicated`). ה-`SourceId` נקבע לפי המקור **שאומת**, ולא לפי שדה שהמקור כותב בגוף ההודעה.
-4. סיווג תשובות: `2xx` = נמסר; `400/422` = **Dead-letter** (לא חוסם את התור, נשמר לבדיקה ידנית); רשת/`5xx`/`401`/`429` = **Retry** עם Exponential Backoff + Jitter, עד תקרה של 5 דקות.
-5. `AddStandardResilienceHandler` מטפל בתקלות רגעיות (Timeout, Circuit breaker), וה-Outbox מטפל בהשבתות ארוכות.
-6. `GET /health` של ה-Agent מחזיר עומק תור, Dead-letter וגיל ההודעה הממתינה הוותיקה ביותר, כבסיס להתראות ניטור.
-7. **ה-Agent לעולם לא מאשר מה שלא נשמר:** אם הכתיבה לדיסק נכשלה, המקור מקבל שגיאה (`5xx`) ולא `202`, ולכן הוא ינסה שוב. בייצור יוגדר גם גבול לגודל התור: בהגעה אליו ה-Agent יחזיר `503` עם `Retry-After` במקום למלא את הדיסק.
+<span dir="rtl">אם קיימת תשתית Azure מאושרת וקישוריות מתאימה, Functions
+בשילוב Service Bus עשוי להיות פתרון עדיף בייצור. הפרדת רכיב השליחה מקלה
+על מעבר עתידי, אך אינה מבטלת את הצורך בהתאמת הצרכן והתשתית.</span>
 
----
+### <span dir="rtl">3.3 מנגנון התקשורת וגבולות האחריות</span>
+
+<span dir="rtl">בחרתי ב-HTTPS REST בשילוב תור מקומי עמיד ומזהה אירוע
+קבוע. ההודעות קצרות, ולא הוגדר צורך במספר צרכנים או בתשתית תורים מרכזית.
+REST פשוט לתחקור ולשילוב באמצעות כללי Firewall מוגדרים. חסרונותיו: בקשה
+לכל אירוע והיעדר הפצה מובנית למספר צרכנים.</span>
+
+| <span dir="rtl">חלופה</span>            | <span dir="rtl">שיקול אי-בחירה</span>                                                                  |
+|-----------------------------------------|--------------------------------------------------------------------------------------------------------|
+| RabbitMQ                                | <span dir="rtl">תור מרכזי והפרדת צרכנים, אך דורש תשתית נוספת; עדיין נדרש טיפול בנפילת ה-Broker.</span> |
+| gRPC                                    | <span dir="rtl">חוזה חזק וביצועים טובים, אך מורכבות נוספת מול חלק מתשתיות Proxy.</span>                |
+| SignalR                                 | <span dir="rtl">מתאים לעדכון בזמן אמת, אך אינו מספק לבדו מסירה עמידה.</span>                           |
+| <span dir="rtl">גישה ישירה ל-SQL</span> | <span dir="rtl">עוקפת את הלוגיקה העסקית ומרחיבה את החשיפה למסד הנתונים.</span>                         |
+
+<span dir="rtl">ה-Agent אחראי לאימות מקורות, תקינות, נרמול ושמירה עד
+אישור. השרת מאמת את זהות ה-Agent, מבצע קליטה אידמפוטנטית, מנהל הרשאות,
+מצבים, היסטוריה והתראות. ל-Agent תוגדר הרשאת קליטה בלבד.</span>
+
+### <span dir="rtl">3.4 חשיפה למקורות ואימות</span>
+
+Push: המקור שולח בקשת HTTPS לנתיב POST /sources/{sourceId}/events. Pull:
+שירות רקע פונה למקור בתדירות מוגדרת; בשלב ההדגמה ניתן להשתמש במקור
+מדומה. לכל מקור Push מפתח ייחודי, הנשמר כ-Hash ומושווה בזמן קבוע. זהות
+המקור נקבעת לפי ההרשאה שאומתה, ולא לפי תוכן ההודעה. ב-Pull השירות מזדהה
+מול המקור בהתאם למנגנון שלו.
+
+<span dir="rtl">מקור לא רשום או לא פעיל נדחה. מוגדרות בדיקות תקינות
+והגבלת קצב לכל מקור. סודות לא יישמרו בקוד או ב-AppSettings; בייצור
+ינוהלו בכספת סודות. mTLS או HMAC הן הרחבות אפשריות.</span>
+
+### <span dir="rtl">3.5 חיבור מקור חדש</span>
+
+<span dir="rtl">בחרתי בגישה מונחית קונפיגורציה בשילוב Adapter Pattern,
+על בסיס ניסיון בפיתוח מערכות ארגוניות. מקור התואם לפרוטוקול ולחוזה
+קיימים יתווסף באמצעות AppSettings ורישום הרשאה, ללא קומפילציה (ייתכן
+שיידרש אתחול). הקונפיגורציה מתארת מקורות מורשים בלבד ואינה מאפשרת הרצת
+קוד או SQL דינמי. לפרוטוקול חדש יפותח Adapter ייעודי; השרת המרכזי לא
+ישתנה כל עוד חוזה האירוע נשמר. מיפוי שדות דינמי והחלפת מפתחות ללא השבתה
+הם הרחבות עתידיות.</span>
+
+### <span dir="rtl">3.6 כאשר השרת המרכזי אינו זמין</span>
+
+- <span dir="rtl">האירוע נשמר בתור המקומי (SQLite) **לפני** שהמקור מקבל
+  אישור (202). אם השמירה נכשלה, המקור מקבל שגיאה ושולח שוב.</span>
+
+- <span dir="rtl">ה-Agent מנסה שוב עם המתנה שגדלה בהדרגה (Exponential
+  Backoff, עד 5 דקות).</span>
+
+- <span dir="rtl">האירוע מסומן כנמסר רק אחרי שהשרת אישר אותו.</span>
+
+- <span dir="rtl">מזהה האירוע הקבוע מונע כפילויות, ב-Agent ובשרת (Unique
+  Index).</span>
+
+- <span dir="rtl">הודעה שנדחתה בשגיאה קבועה (400) עוברת ל-Dead Letter
+  ולא חוסמת את התור.</span>
+
+<span dir="rtl">**המגבלה:** התור שורד Restart, אבל לא אובדן של הדיסק
+עצמו, ואין עדיין תקרה לגודלו. בייצור נדרשים גיבוי וניטור של התור.</span>
 
 ## 4. State Machine של אירוע
 
-### 4.1 מצבים
-| מצב | משמעות |
-|---|---|
-| `New` | **מצב ראשוני** – נקלט ממקור, טרם הוקצה |
-| `Assigned` | **מוקצה** לטכנאי, טרם התחיל טיפול |
-| `InProgress` | **ביניים** – בטיפול פעיל |
-| `WaitingForInfo` | **ביניים** – הטיפול מושהה עד קבלת מידע |
-| `Completed` | **סופי** – הושלם |
-| `Cancelled` | **סופי** – בוטל (התראת שווא, כפילות...) |
+<span dir="rtl">**הבחירה:** טבלת מעברים אחת בקוד (EventStateMachine). כל
+מעבר הוא פעולה עסקית (Trigger), וכל מה שלא מופיע בטבלה אסור.</span>
 
-### 4.2 תרשים מעברים
+<img src="architecture-media/image3.png" style="width:6in;height:3.26786in"
+alt="תרשים 3 · State Machine של אירוע · 6 מצבים, 13 מעברים" />
 
-```mermaid
-stateDiagram-v2
-    [*] --> New : נקלט ממקור (מערכת)
-    New --> Assigned : Assign (סדרן)
-    New --> Cancelled : Cancel (סדרן)
+תרשים 3 · State Machine של אירוע · 6 מצבים, 13 מעברים
 
-    Assigned --> InProgress : StartWork (טכנאי)
-    Assigned --> Assigned : Transfer (סדרן / טכנאי)
-    Assigned --> New : Unassign (סדרן)
-    Assigned --> Cancelled : Cancel (סדרן)
+| <span dir="rtl">מצב</span> | <span dir="rtl">סוג</span>    | <span dir="rtl">משמעות</span>                        |
+|----------------------------|-------------------------------|------------------------------------------------------|
+| New                        | <span dir="rtl">ראשוני</span> | <span dir="rtl">נקלט ממקור, טרם הוקצה</span>         |
+| Assigned                   | <span dir="rtl">מוקצה</span>  | <span dir="rtl">הוקצה לטכנאי, טרם התחיל טיפול</span> |
+| InProgress                 | <span dir="rtl">ביניים</span> | <span dir="rtl">בטיפול פעיל</span>                   |
+| WaitingForInfo             | <span dir="rtl">ביניים</span> | <span dir="rtl">הטיפול מושהה עד קבלת מידע</span>     |
+| Completed                  | <span dir="rtl">סופי</span>   | <span dir="rtl">הושלם</span>                         |
+| Cancelled                  | <span dir="rtl">סופי</span>   | <span dir="rtl">בוטל</span>                          |
 
-    InProgress --> WaitingForInfo : RequestInfo (טכנאי)
-    InProgress --> Completed : Complete (טכנאי)
-    InProgress --> Assigned : Transfer (סדרן / טכנאי)
-    InProgress --> Cancelled : Cancel (סדרן)
+- <span dir="rtl">**בכל מעבר נבדקים שלושה דברים:** האם התפקיד רשאי
+  (טכנאי לא מבטל), האם האירוע שייך לטכנאי, והאם המעבר חוקי מהמצב
+  הנוכחי.</span>
 
-    WaitingForInfo --> InProgress : ResumeWork (סדרן / טכנאי)
-    WaitingForInfo --> Assigned : Transfer (סדרן / טכנאי)
-    WaitingForInfo --> Cancelled : Cancel (סדרן)
+- **Transfer מחזיר ל-Assigned:** הטכנאי החדש מאשר בעצמו שהתחיל לטפל. שני
+  הטכנאים מקבלים עדכון.
 
-    Completed --> [*]
-    Cancelled --> [*]
-```
+- <span dir="rtl">**היסטוריה:** כל מעבר נשמר עם מצב קודם וחדש, משתמש
+  וחותמת זמן, באותה טרנזקציה של שינוי המצב. היא מוצגת במסך
+  האירוע.</span>
 
-### 4.3 החלטות תכנון
-* **מבוסס Triggers, לא "קבע סטטוס X".** ל-API אין `PUT status`. כל מעבר הוא פעולה עסקית עם משמעות (`StartWork`, `Complete`...), וכך אי אפשר "לקפוץ" ל-`Completed` מ-`New`.
-* **טבלת מעברים אחת (`EventStateMachine`) היא מקור האמת.** כל מה שלא מופיע בה אסור (Deny by default). היא `FrozenDictionary` טהורה: בלי I/O, בלי זמן, בלי משתמשים.
-* **שלוש שכבות בדיקה בכל מעבר** (בתוך `FieldEvent.Fire`):
-  1. **תפקיד** – `EventPermissions`: האם התפקיד רשאי לבצע את ה-Trigger (טכנאי לא מבטל, סדרן לא "מתחיל טיפול").
-  2. **בעלות** – טכנאי פועל רק על אירוע שמוקצה לו.
-  3. **מצב** – האם המעבר חוקי מהמצב הנוכחי.
-* **Transfer מחזיר ל-`Assigned`**: הטכנאי החדש צריך לאשר התחלת טיפול, וכך ברור מתי הוא באמת לקח אחריות.
-* **היסטוריה:** כל מעבר מוסיף רשומה בלתי ניתנת לשינוי ל-`EventStatusHistory` (From, To, Trigger, משתמש, חותמת זמן UTC, טכנאי מוקצה, הערה). הרשומה נוצרת **בתוך** ה-Aggregate, באותה טרנזקציה עם שינוי הסטטוס, כך שאי אפשר לשנות סטטוס בלי תיעוד.
-* **Concurrency:** `ConcurrencyStamp` מתחדש בכל שינוי. שני סדרנים שמקצים במקביל: השני מקבל `409 Conflict` ולא דורס.
-* **ספרייה חיצונית (Stateless) נשקלה ונדחתה**: 13 מעברים לא מצדיקים תלות. טבלה מפורשת קריאה יותר ב-Code Review, ובדיקה אחת מוודאת שהטבלה תואמת בדיוק למה שמתועד.
+- <span dir="rtl">**עדכונים מקבילים:** שני סדרנים שמקצים אותו אירוע
+  במקביל: השני מקבל 409 ולא דורס.</span>
 
-### 4.4 בדיקות (`tests/FieldEvents.Domain.Tests` – ‏42 בדיקות)
-* כל מעבר חוקי מחזיר את המצב הצפוי (Theory).
-* **כל צירוף (מצב × Trigger) שלא בטבלה נזרק** (`InvalidStateTransitionException`).
-* הטבלה בקוד = הטבלה המתועדת (מונע הוספת מעבר "בשקט").
-* מצבים סופיים ללא יציאות; מכל מצב לא-סופי יש מסלול למצב סופי (BFS).
-* הרשאות תפקיד, בעלות, העברה בין טכנאים, היסטוריה עם משתמש וזמן, ומעבר לא חוקי שלא משנה מצב ולא מוסיף היסטוריה.
+- <span dir="rtl">**חלופה שנדחתה:** ספריית Stateless. 13 מעברים לא
+  מצדיקים תלות חיצונית, וטבלה מפורשת קריאה יותר ב-Code Review.</span>
 
----
+<span dir="rtl">**בדיקות:** 42 בדיקות יחידה. הן בודקות שכל מעבר חוקי
+עובד, שכל צירוף לא חוקי נדחה, שהטבלה בקוד זהה לתרשים, ושמכל מצב פעיל יש
+דרך למצב סופי.</span>
 
-## 5. מודל נתונים
+## <span dir="rtl">5. מודל נתונים</span>
 
-```mermaid
-erDiagram
-    Users ||--o{ Events : "AssignedTechnicianId"
-    Users ||--o{ EventStatusHistory : "ChangedByUserId"
-    Users ||--o{ EventComments : "AuthorUserId"
-    Users ||--o{ PushSubscriptions : "UserId"
-    Events ||--o{ EventStatusHistory : "EventId"
-    Events ||--o{ EventComments : "EventId"
+<img src="architecture-media/image4.png" style="width:6in;height:3.375in"
+alt="תרשים 4 · מודל נתונים (ERD)" />
 
-    Users {
-        uniqueidentifier Id PK
-        nvarchar UserName UK
-        nvarchar DisplayName
-        nvarchar Role "Dispatcher | Technician"
-        bit IsActive
-        nvarchar PasswordHash "demo only"
-    }
-    Events {
-        uniqueidentifier Id PK
-        uniqueidentifier IngestionId UK "idempotency"
-        nvarchar SourceId
-        nvarchar ExternalId
-        nvarchar Title
-        nvarchar Description
-        float Latitude
-        float Longitude
-        int Priority
-        nvarchar Status
-        uniqueidentifier AssignedTechnicianId FK
-        datetimeoffset OccurredAt
-        datetimeoffset CreatedAt
-        datetimeoffset UpdatedAt
-        uniqueidentifier ConcurrencyStamp
-    }
-    EventStatusHistory {
-        uniqueidentifier Id PK
-        uniqueidentifier EventId FK
-        nvarchar FromStatus
-        nvarchar ToStatus
-        nvarchar Trigger
-        uniqueidentifier ChangedByUserId FK "NULL = system"
-        datetimeoffset ChangedAt
-        uniqueidentifier AssignedTechnicianId
-        nvarchar Note
-    }
-    EventComments {
-        uniqueidentifier Id PK
-        uniqueidentifier EventId FK
-        uniqueidentifier AuthorUserId FK
-        nvarchar Text
-        datetimeoffset CreatedAt
-    }
-    PushSubscriptions {
-        uniqueidentifier Id PK
-        uniqueidentifier UserId FK
-        nvarchar Endpoint UK
-        nvarchar P256dh
-        nvarchar Auth
-        datetimeoffset CreatedAt
-    }
-```
+תרשים 4 · מודל נתונים (ERD)
 
-**אינדקסים:** `UX_Events_IngestionId` (אידמפוטנטיות), `IX_Events_Status` (כל האירועים הפעילים), `IX_Events_AssignedTechnicianId_Status` ("האירועים שלי"), `IX_EventStatusHistory_EventId_ChangedAt`, `UX_PushSubscriptions_Endpoint`.
+- <span dir="rtl">**היסטוריה בטבלה נפרדת, שרק מוסיפים לה:** כך נשמר
+  תיעוד מלא של מי שינה מה ומתי, והוא מוצג במסך.</span>
 
-**החלטות:**
-* `Status`/`Trigger`/`Role` נשמרים **כמחרוזת**: קריא ל-DBA ול-BI, ושינוי סדר ב-enum לא משבש נתונים. **`Priority` נשמר כ-int** כי ממיינים לפיו (כמחרוזת, "Critical" < "High" < "Low" < "Normal" ממוין אלפביתית, כלומר שגוי).
-* `datetimeoffset` ב-UTC לכל חותמות הזמן.
-* ההיסטוריה היא **Append-only** (אין Update/Delete בקוד).
-* ה-Schema מנוהל ב-**EF Core Migrations** (`src/FieldEvents.Infrastructure/Persistence/Migrations`). סקריפט SQL מוכן ל-DBA נמצא ב-`db/schema.sql`.
-* **מקום לשיפור בייצור:** מפתח GUID אקראי כ-Clustered Index גורם לפיצול דפים. בנפח גבוה הייתי עובר ל-`NEWSEQUENTIALID()` או ל-`bigint IDENTITY` כ-Clustered, עם GUID כמזהה חיצוני. בנפח הנוכחי (אירועים בודדים לדקה) ההשפעה זניחה.
-* **GIS:** מיקום נשמר כ-Lat/Lon. אם יידרשו שאילתות מרחביות ("אירועים ברדיוס 2 ק"מ", "הטכנאי הקרוב") נעבור לעמודת `geography` עם Spatial Index (NetTopologySuite ב-EF Core).
+- <span dir="rtl">**מניעת כפילויות במסד הנתונים:** Unique על
+  IngestionId, ו-Unique מסונן על SourceId + ExternalId.</span>
 
----
+- <span dir="rtl">**אינדקסים לפי השאילתות בפועל:** "כל האירועים הפעילים"
+  (לסדרן) ו"האירועים שלי" (לטכנאי).</span>
 
-## 6. אבטחה ואימות
+- **Priority נשמר כמספר** כדי שהמיון יהיה נכון. Status נשמר כמחרוזת, כדי
+  שיהיה קריא גם ב-SQL.
 
-| ערוץ | מנגנון | נימוק |
-|---|---|---|
-| מקור → Agent | מפתח API ייחודי לכל מקור (`X-Source-Key`). נשמר רק **SHA-256** שלו, והשוואה ב-`FixedTimeEquals` | ביטול מפתח של מקור בודד בלי לגעת באחרים. Hash = דליפת קונפיגורציה לא חושפת מפתחות. Constant-time = הגנה מ-Timing attack |
-| Agent → שרת | Scheme נפרד `AgentApiKey` ‏(`X-Agent-Id` + `X-Agent-Key`, Hash בשרת) ו-Policy ‏`Agent` | **הפרדה מוחלטת** בין זהות מכונה לזהות משתמש: מפתח Agent לא יכול לקרוא אירועים, וטוקן משתמש לא יכול להזריק אירועים (מכוסה בבדיקות) |
-| משתמש → שרת | **JWT Bearer** (חתום, תוקף 60 דק'), Claims: `sub`, `role` | Stateless, עובד גם ל-SignalR, תואם IdP ארגוני |
-| SignalR | אותו JWT. ל-WebSocket נשלח ב-`access_token` ומתקבל **רק** בנתיב ה-Hub | הדפדפן לא יכול לשלוח Header ב-WebSocket |
-| Push | VAPID (RFC 8292). ה-Payload מוצפן מקצה לקצה עם מפתחות ה-Subscription | ספק ה-Push (Google/Mozilla) לא יכול לקרוא את התוכן |
+- <span dir="rtl">**גרסאות של מסד הנתונים:** EF Core Migrations, וסקריפט
+  SQL שנוצר מהם (db/schema.sql) לבדיקת DBA.</span>
 
-**הפרדת הרשאות – נאכפת בשרת בשלוש שכבות** (ה-UI רק מסתיר כפתורים):
-1. **Policy ל-Endpoint:** `Dispatcher` / `Technician` / `AnyUser` / `Agent`.
-2. **Data scoping בשאילתות:** טכנאי מקבל רק אירועים שלו. בקשה לאירוע של אחר מחזירה `404` ולא `403`, כדי לא לחשוף שהאירוע קיים.
-3. **Domain:** תפקיד + בעלות + מצב בכל מעבר.
+**Migrations:** שתי ה-Migrations הורצו מול SQL Server 2022 (Docker),
+כולל האינדקסים הייחודיים, ובדיקות האינטגרציה עוברות מולו.
 
-**הצפנת תקשורת על כל הערוצים:** HTTPS בכל ה-Endpoints (‏`UseHttpsRedirection` + ‏HSTS בייצור), WSS ל-SignalR, ‏TLS ל-SQL Server (`Encrypt=True`), Web Push מוצפן. ה-Agent מסרב לעלות עם `ServerBaseUrl` שאינו HTTPS (חוץ מ-localhost).
+## <span dir="rtl">6. אבטחה ואימות</span>
 
-**נוסף:** Rate limiting על Login ועל כל מקור ב-Agent; ‏ProblemDetails בלי Stack trace ללקוח; סודות (Signing key, מפתחות, VAPID private key, Connection string) מגיעים מ-User Secrets / משתני סביבה / Key Vault, ולא מה-Repository (בקונפיגורציית Development יש ערכי Dev בלבד).
+<span dir="rtl">**העיקרון:** לכל סוג של שולח יש זהות נפרדת, והרשאות
+נאכפות בשרת. ה-UI רק מסתיר כפתורים.</span>
 
-**בחירת מנגנון אימות משתמשים:**
-* **בדמו:** Login מקומי (`PasswordHasher` של ASP.NET Identity) שמנפיק JWT, כדי שהמערכת תרוץ בלי תלות חיצונית.
-* **בייצור (ההמלצה):** **OIDC מול ה-IdP הארגוני** (Entra ID / ADFS), ‏Authorization Code + PKCE ב-Angular, והתפקיד מגיע מ-Group/App Role. ה-API רק **מאמת** טוקנים, ולכן המעבר הוא החלפת קונפיגורציה ב-`AddJwtBearer` (Authority במקום מפתח סימטרי) ומחיקת `AuthEndpoints`/`TokenService`. שאר הקוד לא משתנה.
-* **חלופות שנדחו:** Cookie session (פחות נוח ל-SignalR מ-Mobile ולסקיילינג), ASP.NET Identity מלא עם ניהול סיסמאות (במשרד ממשלתי זהויות מנוהלות ב-IdP מרכזי).
-* **הקשחת Agent בייצור:** mTLS (תעודת לקוח לכל Agent) או OAuth2 Client Credentials. ה-Scheme וה-Policy נשארים, ורק ה-Handler מוחלף.
+| <span dir="rtl">ערוץ</span>             | <span dir="rtl">מנגנון</span>                                    | <span dir="rtl">למה</span>                                                        |
+|-----------------------------------------|------------------------------------------------------------------|-----------------------------------------------------------------------------------|
+| <span dir="rtl">מקור ← Agent</span>     | <span dir="rtl">מפתח לכל מקור (X-Source-Key), נשמר כ-Hash</span> | <span dir="rtl">ביטול מקור אחד בלי לגעת באחרים</span>                             |
+| Agent ← שרת                             | <span dir="rtl">מפתח Agent נפרד, עם הרשאת קליטה בלבד</span>      | <span dir="rtl">מפתח Agent לא קורא אירועים, ומשתמש לא מכניס אירועים (נבדק)</span> |
+| <span dir="rtl">משתמש ← שרת</span>      | JWT עם תפקיד (סדרן / טכנאי), תוקף 60 דקות                        | <span dir="rtl">עובד גם עם SignalR, ומתאים למערכת הזדהות ארגונית</span>           |
+| <span dir="rtl">שרת ← דפדפן סגור</span> | Web Push עם VAPID, תוכן מוצפן                                    | <span dir="rtl">ספק ה-Push לא רואה את התוכן</span>                                |
 
----
+**<span dir="rtl">הפרדת הרשאות בשרת, בשלוש שכבות:</span>**
 
-## 7. התנהגות כאשר רכיב אינו זמין
+1.  <span dir="rtl">**לכל Endpoint יש Policy:** סדרן, טכנאי, כל משתמש
+    מחובר, או Agent.</span>
 
-| רכיב לא זמין | התנהגות | אובדן מידע? |
-|---|---|---|
-| **שרת מרכזי** | ה-Agent ממשיך לקבל אירועים ולשמור ב-Outbox. Retry עם Backoff עד תקרה של 5 דק'. בחזרת השרת התור מתרוקן, ו-Idempotency מונע כפילויות. **נבדק בפועל:** אירוע ששהה ב-Outbox כשה-Agent לא הצליח להתחבר לשרת, ונמסר אחרי Restart של ה-Agent (ניסיון 3) | לא |
-| **Agent** (נפל / Restart) | אירועים שכבר אושרו ב-`202` נמצאים בדיסק ונשלחים בעלייה (בדיקה `Event_survives_agent_restart`). מקור שלא קיבל `202` אחראי לנסות שוב, ו-dedup לפי `ExternalId` מונע כפילות. לזמינות גבוהה: שני Agents מאחורי LB, כל אחד עם Outbox משלו | לא (לאירועים שאושרו) |
-| **SQL Server** | ‏`EnableRetryOnFailure` לתקלות רגעיות. אם ה-DB למטה, ה-API מחזיר `5xx` לקליטה, וה-Agent שומר ומנסה שוב | לא |
-| **SignalR / משתמש מתנתק** | Automatic reconnect בלקוח (0, 2, 5, 10, 30 שנ'). **אחרי כל Reconnect הלקוח טוען מחדש מה-REST** (‏`resynced$`), וה-DB הוא מקור האמת, כך שהודעה שהוחמצה בזמן הניתוק לא "נעלמת". בזמן הניתוק המשתמש נחשב Offline ומקבל Web Push | לא |
-| **דיסק ה-Agent נהרס** | SQLite שורד קריסת תהליך או שרת, אבל **לא** אובדן הדיסק עצמו. בייצור: תיקיית הנתונים על Volume עם גיבוי/שכפול, או שני Agents. אם המקור שולח שוב, השרת לא ייצור כפילות בזכות ה-Unique על `(SourceId, ExternalId)` | אירועים שאושרו ועוד לא נמסרו, אם אין גיבוי |
-| **שירות Web Push** | כשל נרשם בלוג ולא מפיל את הפעולה העסקית (הנתונים כבר נשמרו). Subscription שפג (`410 Gone`) נמחק אוטומטית | ההתראה עלולה לא להגיע, אבל האירוע מופיע במסך בכניסה הבאה |
-| **מקור שולח זבל / מציף** | ‏`400` לפני שנכנס לתור; Rate limit לכל מקור; Dead-letter להודעה שהשרת דחה, כך שהודעה רעה לא חוסמת את התור | – |
+2.  <span dir="rtl">**סינון נתונים:** טכנאי מקבל רק את האירועים שלו.
+    בקשה לאירוע של טכנאי אחר מחזירה 404, כדי לא לחשוף שהוא קיים.</span>
 
-**עיקרון מנחה:** התראות הן **Best-effort** ונשלחות **אחרי Commit**. מעולם לא מודיעים על משהו שלא נשמר, וכשל התראה (כולל כשל בשליפת רשימת הנמענים) לא מבטל פעולה עסקית.
+3.  **Domain:** בכל מעבר נבדקים תפקיד, בעלות ומצב (סעיף 4).
 
-**הפער הידוע ואיך הייתי סוגרת אותו:** אם השרת קורס בדיוק בין ה-Commit לשליחה, ההתראה לא תישלח. משתמש מחובר לא מפסיד מידע (הוא נטען מחדש מה-DB אחרי Reconnect), אבל טכנאי עם דפדפן סגור לא יקבל Push על ההקצאה. הפתרון המלא הוא **Transactional Outbox בשרת**: שורת התראה נשמרת **באותה טרנזקציה** של האירוע, ו-Background worker שולח אותה ומסמן "נשלח". במטלה בחרתי לא לממש אותו, כדי לשמור על פשטות, ואני מציגה אותו כשלב הבא.
+<span dir="rtl">**הצפנה:** HTTPS בכל הערוצים, WSS ל-SignalR, ו-TLS ל-SQL
+Server. ה-Agent מסרב לעלות עם כתובת שרת שאינה HTTPS.</span>
 
----
+**<span dir="rtl">אימות משתמשים – הבחירה:</span>**
 
-## 8. תקשורת בזמן אמת והתראות – שני מצבים
+- <span dir="rtl">**במטלה (ממומש):** כניסה מקומית שמנפיקה JWT, כדי
+  שהמערכת תרוץ בלי תלות חיצונית. הסיסמאות נשמרות כ-Hash, ויש הגבלת קצב
+  על ניסיונות כניסה.</span>
 
-### 8.1 ההפרדה
-| | מצב א' – מחובר | מצב ב' – דפדפן סגור |
-|---|---|---|
-| טכנולוגיה | **SignalR** (WebSocket, נפילה ל-SSE/Long polling) | **Web Push** (VAPID) + **Service Worker** |
-| מי מחזיק את הערוץ | השרת שלנו (חיבור פתוח) | ספק ה-Push של הדפדפן (FCM / Mozilla / Apple) |
-| תוצאה | עדכון UI מיידי ללא רענון + Toast | התראת מערכת הפעלה. לחיצה פותחת את הדפדפן **ישירות במסך הרלוונטי** (`url` ב-Payload, ‏`notificationclick` ב-SW) |
-| מצב נשמר ב | זיכרון (`IPresenceTracker`) | טבלת `PushSubscriptions` |
+- <span dir="rtl">**בייצור (מתוכנן):** OIDC מול מערכת הזדהות ארגונית
+  (Entra ID / ADFS). השרת רק מאמת טוקנים, ולכן המעבר הוא שינוי הגדרות
+  ולא שינוי קוד עסקי.</span>
 
-### 8.2 כיצד נשמר ה-Subscription של כל משתמש
-1. המשתמש לוחץ "קבל התראות גם כשהדפדפן סגור" (בקשת הרשאה חייבת לבוא מפעולת משתמש).
-2. Angular רושם `push-sw.js` ומבצע `pushManager.subscribe` עם ה-VAPID Public Key שמתקבל מהשרת.
-3. ה-Subscription ‏(Endpoint + ‏`p256dh` + ‏`auth`) נשלח ל-`POST /api/push/subscriptions` ונשמר מול **המשתמש המחובר** (משתמש יכול להחזיק כמה מכשירים).
-4. בכל Login מתבצע רענון שקט: אם ההרשאה קיימת, ה-Subscription נשלח שוב ו"נקשר" למשתמש הנוכחי (מכשיר משותף בין משמרות). Endpoint ייחודי, כך שאין כפילויות.
+- <span dir="rtl">**למה JWT:** הוא מתאים לאימות משתמשים מול Web API,
+  להפרדה בין Frontend ל-Backend, ולהשתלבות עתידית בהזדהות ארגונית מבוססת
+  OIDC. ה-Agent לא משתמש ב-JWT: הוא מזדהה בנפרד, עם זהות שירות ייעודית
+  (מפתח Agent). **חלופה:** Cookie Session, שמתאימה לאפליקציה מאותו
+  דומיין ודורשת הגנת CSRF.</span>
 
-### 8.3 כיצד השרת יודע באיזה מצב נמצא כל משתמש
-`NotificationsHub.OnConnectedAsync/OnDisconnectedAsync` מעדכנים את `IPresenceTracker` (‏userId → קבוצת ConnectionIds). משתמש עם חיבור אחד לפחות נחשב **Online**. זה גם מה שמזין את לוח הסטטוס "מחובר/לא מחובר" של הטכנאים אצל הסדרן (ומשודר לסדרנים בזמן אמת).
+<span dir="rtl">**הטוקן בצד הלקוח (ממומש):** Angular שומר את ה-JWT
+ב-sessionStorage, כך שהוא נמחק כשהלשונית נסגרת. הטוקן תקף 60 דקות ואין
+Refresh Token, ולכן בתום התוקף המשתמש נכנס מחדש. טוקן שפג לא נטען,
+ותשובת 401 מהשרת מנתקת את המשתמש. ביציאה המכשיר מנותק מה-Push, הטוקן
+נמחק וחיבור ה-SignalR נסגר. השרת סוגר חיבור SignalR פתוח כשתוקף הטוקן
+שלו פג (CloseOnAuthenticationExpiration), ויש לזה בדיקה.</span>
 
-### 8.4 המעבר בין המצבים
-כל קוד עסקי קורא **רק** ל-`NotificationService`, שמחליט:
-```
-online  = users.Where(presence.IsOnline)  → IRealtimeNotifier (SignalR)
-offline = users.Except(online)            → IPushNotifier (Web Push)
-```
-* סגירת דפדפן מנתקת את SignalR, המשתמש הופך Offline, וההתראה הבאה תגיע ב-Push.
-* פתיחת דפדפן מחברת את SignalR, וה-Store טוען הכול מה-REST, כך שכל מה שקרה בזמן הסגירה מוצג.
-* **מקרה קצה:** הדפדפן פתוח אבל הלשונית ברקע. השרת רואה Online ושולח SignalR, והלקוח מציג התראת מערכת דרך ה-Service Worker (`document.hidden`).
-* **"מחובר" אינו הוכחת מסירה:** החיבור יכול ליפול רגע לפני השליחה. להתראות קריטיות (הקצאה, העברה) הייתי שולחת בייצור **גם** Push וגם SignalR, עם מזהה התראה ייחודי, והלקוח מציג כל מזהה פעם אחת בלבד.
-* **סקיילינג:** `InMemoryPresenceTracker` מתאים לשרת יחיד. בכמה מופעים: Redis Backplane ל-SignalR (או Azure SignalR Service) + מימוש Redis ל-`IPresenceTracker`, עם אותו ממשק בלי שינוי בקוד העסקי.
+**Trade-off:** sessionStorage לא מגן על הטוקן מפני XSS, כי כל סקריפט בדף
+יכול לקרוא אותו. ההגנה כאן היא מניעת XSS (Angular מנקה תוכן כברירת מחדל)
+ותוקף קצר. החלופה היא Cookie מסוג httpOnly שסקריפט לא יכול לקרוא, במחיר
+הגנת CSRF. Refresh דרך OIDC מתוכנן.
 
-### 8.5 מה מומש
-* **מצב א' – מומש מלא ונבדק:** סדרן מקבל `EventCreated`; טכנאי מקבל `EventAssigned`; שני הצדדים ב-Transfer; Presence חי (בדיקות אינטגרציה + הרצה בדפדפן).
-* **מצב ב' – מומש בקוד מקצה לקצה** (Service Worker, Subscribe, שמירה, שליחה עם VAPID, ניקוי Subscriptions פגים). מסירה בפועל דורשת דפדפן אמיתי מול שירות Push ומפתחות VAPID (הוראות ב-README). בסביבת Headless לא ניתן לאמת מסירה בפועל.
+<span dir="rtl">**סודות:** בייצור מפתחות, מפתח VAPID ו-Connection
+Strings מגיעים מכספת סודות או ממשתני סביבה. ב-Repository יש ערכי פיתוח
+בלבד.</span>
 
----
+## <span dir="rtl">7. התנהגות כשרכיב אינו זמין</span>
 
-## 9. Trade-offs ובחירות טכנולוגיות מנומקות
+<span dir="rtl">**העיקרון:** מסד הנתונים הוא מקור האמת. התראות נשלחות רק
+אחרי שמירה, וכשל בהתראה לא מבטל פעולה שנשמרה.</span>
 
-| החלטה | חלופות | נימוק / Trade-off |
-|---|---|---|
-| **‏.NET 10 + Angular 20** | Python בצד שרת | ה-Stack של המשרד. צוות אחד, כלים אחידים. ‏.NET 10 הוא LTS |
-| **Clean Architecture (4 שכבות)** | פרויקט אחד / Vertical slices | הפרדת אחריות ברורה ובדיקות Domain טהורות. **מחיר:** יותר קבצים ופרויקטים, שמשתלם במערכת שתגדל ותתוחזק שנים ע"י צוות |
-| **Repositories צרים מעל EF** | שימוש ישיר ב-DbContext ב-Use cases | ה-Application לא תלוי ב-EF, ולכן קל לבדוק ולהחליף. **מחיר:** שכבה נוספת (EF כבר UoW/Repository). לכן הממשקים "צרים" לפי Use case ולא Generic Repository |
-| **Minimal APIs** | Controllers | פחות Boilerplate, ביצועים טובים, קיבוץ לפי Feature (`MapGroup`). ב-.NET 10 ממוצבים כברירת המחדל |
-| **בלי MediatR** | MediatR / CQRS מלא | מספר Use cases קטן. קריאה ישירה לשירות פשוטה וברורה יותר, ובלי תלות ברישיון מסחרי (MediatR v13+). אפשר להוסיף כשיידרשו Pipeline behaviors |
-| **SignalR** | WebSocket גולמי / SSE / Polling | Reconnect, Groups, Users, Fallback, אינטגרציה עם JWT ו-Scale-out מובנים. **מחיר:** תלות בספרייה (סטנדרטית במיקרוסופט) |
-| **Web Push סטנדרטי** | FCM ישירות / אפליקציה Native | סטנדרט W3C, עובד ב-Chrome/Edge/Firefox ו-Safari (iOS 16.4+ כ-PWA), ללא Vendor lock-in. **מחיר:** ב-iOS נדרשת התקנה כ-PWA |
-| **Outbox ב-SQLite ב-Agent** | תור בזיכרון / Broker מקומי / קבצים | עמיד לקריסה, אפס ניהול, טרנזקציוני. **מחיר:** לא משותף בין מופעי Agent (כל Agent עם תור משלו – מקובל) |
-| **State machine ידני** | Stateless library | ראו 4.3 |
-| **GUID מה-Domain** | Identity מה-DB | ה-Aggregate יודע את המזהה שלו לפני השמירה (היסטוריה, התראות). **מחיר:** פיצול אינדקס (ראו 5) |
-| **ConcurrencyStamp (Guid)** במקום `rowversion` | `rowversion` של SQL Server | עובד גם ב-SQLite (בדיקות ודמו). **מחיר:** האפליקציה אחראית לעדכן אותו (מרוכז ב-`Touch()`) |
-| **ספק DB ניתן להחלפה (SqlServer/Sqlite)** | SQL Server בלבד | בדיקות אינטגרציה מהירות ללא תשתית, והרצת דמו ללא התקנה. **מחיר:** הבדלי ספקים קטנים (טופלו: מיון `DateTimeOffset` ב-SQLite). ייצור = SQL Server בלבד, עם Migrations |
-| **Signals + Zoneless ב-Angular 20** | RxJS Store / NgRx | State קטן וברור. Signals הם הכיוון של Angular, ו-Zoneless משפר ביצועים. NgRx = Overkill לגודל הזה |
-| **Modular Monolith (שרת אחד עם שכבות)** | Microservices | בנפח הנתון שירות אחד פשוט יותר לפריסה, לניטור ולטרנזקציות. ההפרדה לשכבות ולממשקים מאפשרת לפצל בעתיד לפי צורך (למשל שירות התראות) |
-| **SQL Server** | NoSQL | הנתונים רלציוניים (אירוע, הקצאה, היסטוריה, משתמשים), צריך טרנזקציות ו-Concurrency. זה גם ה-Stack של המשרד |
-| **Central Package Management** | גרסאות בכל csproj | גרסה אחת לכל חבילה בכל הפתרון, עדכוני אבטחה במקום אחד (טופלו פגיעויות ידועות ב-SQLitePCLRaw ו-Cryptography.Pkcs) |
+| <span dir="rtl">רכיב לא זמין</span>                     | <span dir="rtl">מה קורה</span>                                                                                    | <span dir="rtl">מה עלול להיאבד</span>                                                                                                                                                                                                   |
+|---------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| <span dir="rtl">שרת מרכזי</span>                        | <span dir="rtl">ה-Agent ממשיך לקבל ולשמור בתור, ושולח כשהשרת חוזר (סעיף 3.6)</span>                               | <span dir="rtl">כלום, כל עוד הדיסק של ה-Agent תקין</span>                                                                                                                                                                               |
+| Agent (Restart)                                         | <span dir="rtl">אירועים שאושרו נמצאים בדיסק ונשלחים בעלייה (נבדק). מקור שלא קיבל אישור שולח שוב</span>            | <span dir="rtl">כלום</span>                                                                                                                                                                                                             |
+| <span dir="rtl">הדיסק של ה-Agent</span>                 | <span dir="rtl">התור אובד. אם המקור שולח שוב, השרת לא ייצור כפילות</span>                                         | <span dir="rtl">אירועים שהמתינו בתור. שני Agents משפרים זמינות, אבל לא מצילים אירועים מדיסק שאבד, וגם גיבוי תקופתי לא מבטיח אפס אובדן. כשנדרשת שרידות בלי אובדן אירועים שאושרו: אחסון משוכפל או תור הודעות עמיד ומשוכפל (מתוכנן)</span> |
+| SQL Server                                              | <span dir="rtl">השרת מחזיר שגיאה, וה-Agent שומר ומנסה שוב. תקלות רגעיות מנוסות שוב אוטומטית</span>                | <span dir="rtl">כלום</span>                                                                                                                                                                                                             |
+| <span dir="rtl">חיבור המשתמש (SignalR)</span>           | <span dir="rtl">הדפדפן מתחבר מחדש אוטומטית וטוען מחדש את הנתונים. בזמן הניתוק הוא נחשב לא מחובר ומקבל Push</span> | <span dir="rtl">כלום: המידע במסד הנתונים</span>                                                                                                                                                                                         |
+| <span dir="rtl">שירות Web Push</span>                   | <span dir="rtl">הכשל נרשם בלוג. Subscription שפג נמחק אוטומטית</span>                                             | <span dir="rtl">ההתראה. האירוע יופיע בכניסה הבאה</span>                                                                                                                                                                                 |
+| <span dir="rtl">מקור ששולח הודעות פגומות או מציף</span> | <span dir="rtl">נדחה לפני התור, הגבלת קצב לכל מקור, ו-Dead Letter להודעה שהשרת דחה</span>                         | <span dir="rtl">–</span>                                                                                                                                                                                                                |
 
----
+<span dir="rtl">**סוג המסירה:** At-Least-Once עם קליטה אידמפוטנטית.
+אירוע עשוי להישלח יותר מפעם אחת, אבל נשמר פעם אחת. אין הבטחה
+ל-Exactly-Once.</span>
 
-## 10. מה מומש ומה נשאר ברמת Skeleton
+<span dir="rtl">**פער ידוע:** אם השרת קורס בדיוק אחרי השמירה ולפני
+השליחה, ההתראה לא תישלח. משתמש מחובר לא מפסיד מידע, אבל טכנאי עם דפדפן
+סגור לא יקבל Push. הפתרון המלא הוא Transactional Outbox גם בשרת: האירוע
+וההתראה נשמרים באותה טרנזקציה, ותהליך רקע שולח (מתוכנן).</span>
 
-| נושא | סטטוס |
-|---|---|
-| Flow: מקור → Agent → שרת → DB → התראה לסדרן | ✅ מלא, נבדק אוטומטית ובדפדפן |
-| Agent: Webhook, אימות מקור, Outbox, Retry, Dead-letter, Health | ✅ מלא + 6 בדיקות אמינות |
-| State Machine + היסטוריה + הרשאות | ✅ מלא + 42 בדיקות יחידה |
-| הרשאות שרת (סדרן/טכנאי/Agent), Data scoping | ✅ מלא + בדיקות אינטגרציה |
-| הקצאה, העברה בין טכנאים (שני הצדדים מקבלים עדכון), שינוי סטטוס, עדיפות, הערות | ✅ ממומש מעל ה-Domain; UI בסיסי |
-| Presence טכנאים בזמן אמת | ✅ |
-| Web Push (דפדפן סגור) | ✅ קוד מלא; מסירה בפועל דורשת VAPID + דפדפן אמיתי |
-| בקשת טכנאי "לקחת" אירוע פנוי | 🟡 Stub: נשלחת התראה לסדרנים, והאישור = הקצאה. טבלת ClaimRequests ותהליך אישור בשלב הבא |
-| מקור Pull | 🟡 דוגמה (`SimulatedSensorSource`) + ממשק `IEventSource` |
-| OIDC, mTLS, Redis Backplane | 📐 תכנון בלבד (סעיפים 6, 8.4) |
+## 8. Trade-offs – החלטות מרכזיות
 
----
+| <span dir="rtl">החלטה</span>                | <span dir="rtl">חלופה שנדחתה</span>     | <span dir="rtl">נימוק</span>                                                               | <span dir="rtl">מה היה משנה את ההחלטה</span>                            |
+|---------------------------------------------|-----------------------------------------|--------------------------------------------------------------------------------------------|-------------------------------------------------------------------------|
+| <span dir="rtl">שרת אחד עם שכבות</span>     | Microservices                           | <span dir="rtl">צוות אחד ותחום אחד. פשוט לפריסה, לניטור ולטרנזקציות</span>                 | <span dir="rtl">חלק שצריך לגדול בקצב שונה</span>                        |
+| REST + תור מקומי                            | RabbitMQ / Service Bus                  | <span dir="rtl">אמינות בלי תשתית נוספת</span>                                              | <span dir="rtl">כמה מערכות שצריכות כל אירוע, או תשתית ענן מאושרת</span> |
+| SignalR                                     | WebSocket גולמי / Polling               | <span dir="rtl">חיבור מחדש, קבוצות משתמשים ואימות מובנים</span>                            | <span dir="rtl">–</span>                                                |
+| Web Push סטנדרטי                            | <span dir="rtl">אפליקציה ניידת</span>   | <span dir="rtl">עובד בדפדפנים קיימים, בלי תלות בספק. ב-iOS נדרשת התקנה כ-PWA</span>        | <span dir="rtl">דרישה לאפליקציה לשטח</span>                             |
+| State Machine כטבלה בקוד                    | <span dir="rtl">ספריית Stateless</span> | <span dir="rtl">13 מעברים, קריא וקל לבדוק</span>                                           | <span dir="rtl">מעברים עם תנאים מורכבים</span>                          |
+| SQL Server + EF Core                        | NoSQL / Stored Procedures בלבד          | <span dir="rtl">נתונים רלציוניים עם טרנזקציות. לדוחות כבדים אפשר להוסיף Views או SP</span> | <span dir="rtl">–</span>                                                |
+| <span dir="rtl">בלי MediatR</span>          | MediatR / CQRS מלא                      | <span dir="rtl">מעט תרחישים. קריאה ישירה פשוטה יותר</span>                                 | <span dir="rtl">צורך ב-Pipeline משותף (לוגים, הרשאות)</span>            |
+| <span dir="rtl">מעקב חיבורים בזיכרון</span> | Redis                                   | <span dir="rtl">שרת אחד מספיק</span>                                                       | <span dir="rtl">יותר משרת API אחד</span>                                |
+| Signals ב-Angular 20                        | NgRx                                    | State קטן וברור                                                                            | State מורכב בהרבה מסכים                                                 |
 
-## 11. שאלת בונוס – תמיכה במצב Offline
+# <span dir="rtl">חלק ב' – Flow מקצה לקצה</span>
 
-> תיאור High-Level בלבד.
+<img src="architecture-media/image5.png" style="width:6in;height:3.3125in"
+alt="תרשים 5 · ה-Flow מקצה לקצה" />
 
-### 11.1 מה נשמר מקומית בצד הלקוח ואיך
-* **PWA**: ‏`@angular/service-worker` לשמירת ה-App Shell (HTML/JS/CSS), כך שהאפליקציה נפתחת גם ללא רשת.
-* **IndexedDB** (למשל דרך Dexie.js), שלוש "טבלאות":
-  * `events` – עותק של האירועים **המוקצים לטכנאי** (כולל `version`/`ConcurrencyStamp` והיסטוריה אחרונה). רק הנתונים הנחוצים, לא כל המערכת.
-  * `outbox` – **פעולות** שבוצעו Offline (לא מצב סופי): `{ clientOperationId (GUID), eventId, type: StartWork|Complete|Comment|..., payload, baseVersion, createdAt }`. זה **אותו דפוס Outbox של ה-Agent**, בצד הלקוח.
-  * `meta` – זמן סנכרון אחרון.
-* ה-UI מבצע **Optimistic update** מקומי ומסמן "ממתין לסנכרון".
-* אבטחה: מכשיר אבוד = נתונים מקומיים. מצמצמים את מה שנשמר, מנקים ב-Logout, ומשתמשים ב-Token קצר + Refresh token שתוקפו מוגבל.
+תרשים 5 · ה-Flow מקצה לקצה
 
-### 11.2 סנכרון עם חזרת החיבור
-1. זיהוי חזרת רשת (`online` event / Background Sync API, כשנתמך).
-2. שליחת ה-Outbox **לפי הסדר** ל-Endpoint חדש: `POST /api/sync/operations` (Batch). כל פעולה כוללת `clientOperationId` ל-**Idempotency** (פעולה שנשלחה פעמיים לא תבוצע פעמיים, בדיוק כמו `IngestionId`).
-3. השרת מריץ כל פעולה **דרך אותו Domain ואותו State Machine**, כי Offline לא עוקף כללים. הזמן שנרשם בהיסטוריה הוא `ClientPerformedAt` (מתי זה קרה בשטח) לצד `ServerReceivedAt`.
-4. תשובה לכל פעולה: `Applied` / `Rejected (סיבה)` / `Conflict`.
-5. לאחר מכן `GET /api/sync/changes?since=...` (Delta) לרענון המצב המקומי, ו-SignalR חוזר לעבוד כרגיל.
+| <span dir="rtl">שלב</span>              | <span dir="rtl">מה קורה</span>                                                             | <span dir="rtl">היכן בקוד</span>        |
+|-----------------------------------------|--------------------------------------------------------------------------------------------|-----------------------------------------|
+| <span dir="rtl">מקור ← Agent</span>     | <span dir="rtl">אימות מקור, בדיקת תקינות, שמירה בתור, ורק אז 202</span>                    | Agent/Intake, Agent/Outbox              |
+| Agent ← שרת                             | <span dir="rtl">שליחה עם מפתח Agent, ניסיונות חוזרים במקרה תקלה</span>                     | Agent/Forwarding                        |
+| <span dir="rtl">שרת ← מסד נתונים</span> | <span dir="rtl">בדיקת כפילות, יצירת אירוע במצב New עם רשומת היסטוריה, בטרנזקציה אחת</span> | Application/Ingestion                   |
+| <span dir="rtl">שרת ← סדרן</span>       | <span dir="rtl">אחרי השמירה: SignalR למחוברים, Web Push למי שלא מחובר</span>               | Application/Notifications, Api/Realtime |
 
-### 11.3 טיפול בקונפליקטים
-הגישה: **פעולות (Commands) ולא "דריסת מצב"**, כך שרוב ה"קונפליקטים" נפתרים באופן טבעי ע"י ה-State Machine:
-* **פעולות מצטברות** (הערות, עדכוני מיקום): תמיד מתמזגות (Append), אין קונפליקט.
-* **מעבר סטטוס:** השרת מנסה להחיל את ה-Trigger על **המצב הנוכחי בשרת**.
-  * חוקי (למשל הטכנאי סיים `Complete` כשהשרת עדיין ב-`InProgress`): מוחל.
-  * לא חוקי (למשל הסדרן **ביטל** את האירוע בזמן שהטכנאי היה Offline, או **העביר** אותו לטכנאי אחר): הפעולה נדחית ומוחזרת כ-`409 Conflict`. הטכנאי רואה הודעה ברורה ("האירוע הועבר לרונית ב-10:42 – הפעולה שלך לא בוצעה"), והסדרן מקבל התראה שהייתה עבודה בשטח על אירוע שבוטל/הועבר, כי זה מידע תפעולי חשוב.
-* **שדות שניתנים לעריכה** (עדיפות): Optimistic concurrency לפי `baseVersion`. במדיניות עסקית מוגדרת מראש **הסדרן גובר** על שדות ניהוליים, ו**הטכנאי גובר** על ממצאי השטח. אין "Last write wins" עיוור.
-* כל החלטת קונפליקט נרשמת בהיסטוריה (שקיפות וביקורת).
+**<span dir="rtl">איך נבדק:</span>**
 
-### 11.4 מה ישתנה במערכת
-| רכיב | שינוי |
-|---|---|
-| Angular | PWA + Service Worker, ‏IndexedDB, Outbox לקוח, Sync service, אינדיקציית "לא מסונכרן", מסך קונפליקטים |
-| API | ‏`/api/sync/operations` (Batch, Idempotent), ‏`/api/sync/changes` (Delta), שדה `ClientPerformedAt` |
-| DB | טבלת `ProcessedClientOperations` (‏Idempotency), ‏`Version` לאירועים, ‏`ClientPerformedAt` בהיסטוריה |
-| Domain | ללא שינוי בכללים. זה היתרון של State Machine מפורש: אותם כללים חלים גם על פעולות שמגיעות באיחור |
+- <span dir="rtl">בדיקת אינטגרציה מריצה את השרת האמיתי, מחברת סדרן
+  ל-SignalR, שולחת אירוע כ-Agent ובודקת שההתראה הגיעה. היא עוברת מול
+  SQLite ומול SQL Server 2022.</span>
 
----
+- <span dir="rtl">הרצה מלאה לפי ה-README (API, Agent ו-Angular, מול SQL
+  Server 2022): אירוע שנשלח מהמקור הופיע במסך הסדרן בלי רענון. שליחה
+  חוזרת של אותו אירוע החזירה duplicate, ומפתח מקור שגוי החזיר
+  401.</span>
 
-## 12. פריסה, DevOps ותחזוקה בייצור
+- <span dir="rtl">באותה הרצה ה-Agent לא הצליח להגיע לשרת (תעודת פיתוח לא
+  מאושרת). האירוע נשאר בתור, ואחרי תיקון והפעלה מחדש של ה-Agent הוא נמסר
+  ונשמר פעם אחת.</span>
 
-הפריסה מותאמת לסביבת מיקרוסופט ארגונית, כפי שאני עובדת היום:
+# <span dir="rtl">חלק ג' – מה מומש ומה שלד</span>
 
-| רכיב | אופן פריסה |
-|---|---|
-| **שרת מרכזי (API)** | IIS עם ASP.NET Core Module (In-process hosting) או Container. בכמה מופעים: Load Balancer עם Sticky sessions או Redis Backplane ל-SignalR, ותמיכה ב-WebSockets ב-IIS |
-| **Agent** | Windows Service (‏`sc create` / installer) על שרת ברשת הקרובה למקורות, או ב-DMZ. ה-Outbox נשמר בתיקיית נתונים קבועה, ולא בתיקיית ההתקנה |
-| **Angular** | Build סטטי (`ng build`) שמוגש מ-IIS או מאותו אתר של ה-API, עם URL Rewrite ל-SPA |
-| **SQL Server** | ‏Migrations מופקים כסקריפט SQL (`dotnet ef migrations script`) שעובר בדיקת DBA לפני הרצה, ולא רצים אוטומטית מול ייצור |
-| **סודות** | מפתחות, VAPID ו-Connection strings מגיעים מ-Azure Key Vault או ממשתני סביבה, ולא מקבצי הגדרות |
+<span dir="rtl">ה-Flow המרכזי מומש עד הסוף ונבדק. כל השאר מסומן
+בבירור.</span>
 
-**Pipeline ב-Azure DevOps** (קובץ `azure-pipelines.yml` ב-Repository):
-1. **CI על כל Pull Request:** ‏Build לכל הפתרון, הרצת 61 הבדיקות, ‏`ng build`, ו-Code Review חובה לפני Merge.
-2. **CD:** ‏Publish של ה-API וה-Agent, הפקת סקריפט ה-Migration, ופריסה לסביבות Test → Staging → Production עם שערי אישור (Approvals) בין הסביבות.
+| <span dir="rtl">רכיב</span>                              | <span dir="rtl">מצב</span>          | <span dir="rtl">הערה</span>                               |
+|----------------------------------------------------------|-------------------------------------|-----------------------------------------------------------|
+| Flow מקצה לקצה                                           | <span dir="rtl">מומש ונבדק</span>   | <span dir="rtl">בדיקת אינטגרציה + הרצה בדפדפן</span>      |
+| Agent: תור, ניסיונות חוזרים, dead-letter                 | <span dir="rtl">מומש ונבדק</span>   | <span dir="rtl">6 בדיקות</span>                           |
+| <span dir="rtl">מכונת מצבים</span>                       | <span dir="rtl">מומשה ונבדקה</span> | <span dir="rtl">42 בדיקות</span>                          |
+| <span dir="rtl">הרשאות בשרת (סדרן / טכנאי)</span>        | <span dir="rtl">מומש ונבדק</span>   | <span dir="rtl">בדיקות אינטגרציה</span>                   |
+| <span dir="rtl">שיוך, העברה, סטטוס, עדיפות, הערות</span> | <span dir="rtl">מומש</span>         |                                                           |
+| <span dir="rtl">מעקב מי מחובר (Presence)</span>          | <span dir="rtl">מומש</span>         | <span dir="rtl">בזיכרון של שרת יחיד</span>                |
+| Web Push                                                 | <span dir="rtl">הקוד מלא</span>     | <span dir="rtl">מסירה לדפדפן סגור לא נבדקה</span>         |
+| <span dir="rtl">בקשת טכנאי לקחת אירוע</span>             | <span dir="rtl">שלד</span>          | <span dir="rtl">נקודת קצה בלבד</span>                     |
+| <span dir="rtl">מקור מסוג Pull</span>                    | <span dir="rtl">הדגמה</span>        | <span dir="rtl">מקור לדוגמה בלבד</span>                   |
+| <span dir="rtl">מיפוי שדות לפי מקור, החלפת מפתחות</span> | <span dir="rtl">מתוכנן</span>       | <span dir="rtl">מתואר, לא מומש</span>                     |
+| OIDC, mTLS, Redis ל-SignalR, Outbox בשרת                 | <span dir="rtl">מתוכנן</span>       | <span dir="rtl">ראו סעיפים 6–8</span>                     |
+| Pipeline ל-Azure                                         | <span dir="rtl">קובץ קיים</span>    | <span dir="rtl">לא הורץ</span>                            |
+| <span dir="rtl">מיגרציה ל-SQL Server</span>              | <span dir="rtl">קיימת</span>        | <span dir="rtl">הורצה מול SQL Server 2022 (Docker)</span> |
 
-**תחזוקה אחרי העלייה לייצור:**
-* **ניטור:** ‏`/health` בשרת וב-Agent. ב-Agent מוחזרים עומק התור, מספר ההודעות ב-Dead-letter וגיל ההודעה הוותיקה ביותר. התראה תעלה אם התור גדל או ש-Dead-letter אינו ריק.
-* **לוגים מובנים** (‏ILogger) עם מזהי `IngestionId` ו-`EventId`, כך שאפשר לעקוב אחרי אירוע אחד מהמקור ועד הסדרן. בשלב הבא: OpenTelemetry ו-Correlation Id לכל הרכיבים.
-* **מדדים שהייתי מגדירה להם התראה:** גיל ההודעה הוותיקה בתור של ה-Agent, שיעור שגיאות בקליטה, זמן מקצה לקצה (מקור עד סדרן), מספר הודעות ב-Dead-letter, ואירועים שתקועים זמן רב באותו מצב (למשל `New` בלי הקצאה).
-* **תחקור תקלה טיפוסית** ("אירוע לא הגיע לסדרן"): בודקים ב-Agent אם האירוע התקבל ובאיזה סטטוס הוא ב-Outbox. אחר כך בודקים בשרת לפי `IngestionId` אם נשמר. לבסוף בודקים בלוג ההתראות אם נשלח ב-SignalR או ב-Push.
+# <span dir="rtl">שימוש ב-AI</span>
 
+<span dir="rtl">השתמשתי ב-Claude ככלי פיתוח מרכזי וב-ChatGPT כמבקר נוסף.
+ההחלטות שלי. מה שכתוב כממומש נבדק מול הקוד, ותוצאות מופיעות רק אם הורצו
+בפועל.</span>
+
+| <span dir="rtl">מה AI עשה</span>                                 | <span dir="rtl">מה אני עשיתי</span>                                     |
+|------------------------------------------------------------------|-------------------------------------------------------------------------|
+| <span dir="rtl">כתיבת קוד ובדיקות לפי הארכיטקטורה שהגדרתי</span> | <span dir="rtl">הגדרת הארכיטקטורה מניסיון בפיתוח מערכות ממשלתיות</span> |
+| Code Review והצעות לשיפור                                        | <span dir="rtl">בדיקה מול הקוד: מה אמיתי ומה לא</span>                  |
+| <span dir="rtl">טיוטות למסמך</span>                              | <span dir="rtl">קיצור, דיוק וכתיבה מחדש של סעיף ה-Agent</span>          |
+
+**<span dir="rtl">דוגמאות להחלטות שבהן לא קיבלתי את ההצעה כמו
+שהיא:</span>**
+
+- **Azure Functions:** נבחנה מחדש כחלופה רצינית. לא הוגדרה תשתית ענן
+  מאושרת, ולכן נבחר פתרון עצמאי שניתן לפריסה בסביבות ארגוניות שונות
+  (סעיף 3).
+
+- <span dir="rtl">**הנחת "נפח נמוך":** הוסרה. אין לי נתון על הנפח, אז
+  התכנון לא נשען עליה.</span>
+
+- <span dir="rtl">**סקירת קוד:** בסקירת קוד בעזרת כלי AI נבחנו מניעת
+  כפילויות, עמידות בכשל וניהול התראות. ההמלצות נבדקו מול המימוש, הצעות
+  שלא תאמו את הקוד נדחו, ולממצאים הרלוונטיים בוצעו תיקונים ונוספו בדיקות
+  (כפילות לפי מזהה מקור, שליחת התראות כשהמסד לא זמין, ניתוק Push
+  ביציאה).</span>
+
+- <span dir="rtl">**החלטות מוקדמות:** Stateless נדחתה לטובת טבלה פשוטה.
+  rowversion הוחלף ב-ConcurrencyStamp כדי לתמוך גם ב-SQLite. RabbitMQ
+  ו-MediatR נדחו כמורכבות מיותרת לגודל המשימה.</span>
+
+# <span dir="rtl">בונוס – עבודה Offline (מתוכנן)</span>
+
+<span dir="rtl">**ההחלטה:** הטכנאי ממשיך לעבוד בלי רשת. הפעולות נשמרות
+במכשיר ונשלחות כשהרשת חוזרת. השרת מחליט אם הן עדיין תקפות.</span>
+
+- <span dir="rtl">**במכשיר:** IndexedDB (ולא LocalStorage, שמתאים רק
+  לערכים פשוטים) שומר את האירועים של הטכנאי, זמן הסנכרון האחרון ותור
+  פקודות ("התחל עבודה", "הוסף הערה"), לא מצב סופי. לכל פקודה מזהה ייחודי
+  (OperationId).</span>
+
+- <span dir="rtl">**בחזרה לרשת:** התור נשלח לפי הסדר. כל פקודה עוברת
+  אימות, הרשאה ומכונת המצבים בשרת, בדיוק כמו פקודה רגילה. ה-OperationId
+  מונע ביצוע כפול.</span>
+
+- <span dir="rtl">**התנגשות:** אם הסדרן העביר את האירוע בינתיים, השרת
+  מחזיר 409. הטכנאי רואה את המצב העדכני ומה לא נקלט.</span>
+
+- <span dir="rtl">**למה לא "הכתיבה האחרונה מנצחת":** בשיוך ובמעבר מצב זה
+  היה דורס החלטה של סדרן בלי שאף אחד יודע. הערות לא דורסות זו את זו,
+  ולכן אין צורך למזג אותן. אבל כל פעולה, כולל הערה, כפופה להרשאות
+  העדכניות בשרת: אם האירוע הועבר לטכנאי אחר בזמן הניתוק, השרת ידחה את
+  הפעולה של הטכנאי הקודם.</span>
+
+- <span dir="rtl">**מעקב ופרטיות:** כל פקודה שנדחתה נרשמת בהיסטוריה.
+  ביציאה מהמערכת הנתונים המקומיים נמחקים.</span>
+
+# <span dir="rtl">נספח – הוכחות הרצה</span>
+
+<span dir="rtl">כל הצילומים מהרצה אחת על SQL Server 2022 ב-Docker, לפי
+ההוראות ב-README. אותם קבצים נמצאים ב-docs/evidence.</span>
+
+<span dir="rtl">**1. הבדיקות האוטומטיות:** כל 62 הבדיקות עוברות. בדיקות
+האינטגרציה עוברות גם מול SQL Server.</span>
+
+<img src="architecture-media/image6.png" style="width:6in;height:1.57091in"
+alt="תוצאות dotnet test" />
+
+<span dir="rtl">**2. מסך הסדרן:** אירועים שנשלחו מהמקור, דרך ה-Agent,
+מופיעים בלי רענון.</span>
+
+<img src="architecture-media/image7.png" style="width:6in;height:2.4375in"
+alt="מסך הסדרן" />
+
+<span dir="rtl">**2א. מסך הטכנאי (מסך נפרד, נתיב /technician):** הסדרן
+הקצה אירוע, והטכנאי קיבל אותו מיד עם התראה. הוא רואה רק את האירועים
+שמוקצים לו.</span>
+
+<img src="architecture-media/image8.png" style="width:6in;height:2.4375in"
+alt="מסך הטכנאי" />
+
+<span dir="rtl">**3. קליטה אחרי חזרת השרת:** ה-API כבוי, ה-Agent מאשר את
+האירוע ושומר אותו בתור (pending: 1). אחרי הפעלת ה-API האירוע נמסר
+(pending: 0).</span>
+
+<img src="architecture-media/image9.png" style="width:6in;height:1.68545in"
+alt="התאוששות אחרי נפילת השרת" />
+
+<span dir="rtl">**4. האירועים ב-SQL Server:** כל אירוע נשמר פעם אחת, עם
+רשומת היסטוריה. גם RECOVERY-1 מסעיף 3.</span>
+
+<img src="architecture-media/image10.png" style="width:6in;height:1.45636in"
+alt="האירועים במסד הנתונים" />
+
+**5. SQL Server ב-Docker:**
+
+<img src="architecture-media/image11.png" style="width:6in;height:0.54in"
+alt="docker compose ps" />

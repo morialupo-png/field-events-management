@@ -93,7 +93,9 @@ app.MapAuthEndpoints();
 app.MapIngestEndpoints();
 app.MapEventEndpoints();
 app.MapPushEndpoints();
-app.MapHub<NotificationsHub>(NotificationsHub.Path);
+// Close an open hub connection when its token expires: otherwise a connection opened with a
+// valid token would keep receiving events after the token is no longer valid.
+app.MapHub<NotificationsHub>(NotificationsHub.Path, o => o.CloseOnAuthenticationExpiration = true);
 app.MapHealthChecks("/health");
 
 await app.Services.InitializeDatabaseAsync();
