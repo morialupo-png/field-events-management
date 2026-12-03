@@ -1,0 +1,101 @@
+// End-to-end flow in a real browser, against a running system (scripts/run-demo.sh):
+//  1. dispatcher logs in
+//  2. demo events are sent through the Agent and appear live on the dispatcher screen (no refresh)
+//  3. the demo statuses are applied and the dispatcher screen follows live
+//  4. dispatcher assigns an event to a technician from the screen
+//  5. technician logs in and sees the assigned event (and only her own events)
+//  6. technician starts work; the dispatcher screen updates live
+// A screenshot is saved after every step (SHOTS_DIR, default screenshots/e2e).
+//
+//   node e2e/full-flow.mjs        (needs: npm install --no-save playwright; a fresh database)
+import { mkdirSync } from 'node:fs';
+import { chromium } from 'playwright';
+import { DEMO_EVENTS, sendToAgent, applyStatuses } from '../scripts/seed-demo.mjs';
+
+const WEB = process.env.WEB_URL ?? 'http://localhost:4200';
+const SHOTS = process.env.SHOTS_DIR ?? 'screenshots/e2e';
+const TIMEOUT = 30_000;
+const RONIT = '22222222-2222-2222-2222-222222222222'; // tech2
+const FLOW_EVENT = 'דיווח על נזילת מים';               // arrives as New, assigned in step 4
+
+mkdirSync(SHOTS, { recursive: true });
+const browser = await chromium.launch({ headless: true });
+const step = (n, text) => console.log(`[${n}] ${text}`);
+const shot = (page, name) => page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true });
+
+async function login(page, user, route) {
+  await page.goto(`${WEB}/login`);
+  await page.locator('select[name="user"]').selectOption(user);
+  await page.locator('input[name="password"]').fill('Demo123!');
+  await page.locator('button[type="submit"]').click();
+  await page.waitForURL(`**/${route}`, { timeout: TIMEOUT });
+  await page.locator('.conn.connected').waitFor({ timeout: TIMEOUT });
+}
+
+const row = (page, title) => page.locator('tbody tr', { has: page.locator(`a:text-is("${title}")`) });
+const expectStatus = (page, title, label) =>
+  row(page, title).locator('.badge[class*="st-"]', { hasText: label }).waitFor({ timeout: TIMEOUT });
+
+try {
+  const ctxOpts = { viewport: { width: 1440, height: 900 }, locale: 'he-IL' };
+  const dispCtx = await browser.newContext(ctxOpts);
+  const disp = await dispCtx.newPage();
+
+  await login(disp, 'dispatcher', 'dispatcher');
+  await disp.getByText('אין אירועים פעילים').waitFor({ timeout: TIMEOUT });
+  await shot(disp, '01-dispatcher-login');
+  step(1, 'dispatcher logged in, live connection up, no events yet');
+
+  // 2. The external source sends the events to the Agent; they show up on the already-open
+  //    screen without a reload.
+  await sendToAgent(m => step(2, m));
+  for (const e of DEMO_EVENTS) await row(disp, e.title).waitFor({ timeout: TIMEOUT });
+  await shot(disp, '02-events-arrived-live');
+  step(2, 'all 5 events appeared on the dispatcher screen without a reload');
+
+  // 3. Each event reaches its demo status (through the API, by the dispatcher and the
+  //    technicians); the dispatcher screen follows live.
+  await applyStatuses(m => step(3, m));
+  await expectStatus(disp, 'תקלה במערכת המיזוג', 'בטיפול');
+  await expectStatus(disp, 'תקלה בתקשורת', 'הוקצה');
+  await expectStatus(disp, 'תקלה במערכת התאורה', 'ממתין למידע');
+  await expectStatus(disp, FLOW_EVENT, 'חדש');
+  await disp.waitForTimeout(500);
+  await shot(disp, '03-demo-statuses-live');
+  step(3, 'all 5 events visible live with their statuses');
+
+  // 4. Assign from the dashboard.
+  await row(disp, FLOW_EVENT).locator('select').selectOption(RONIT);
+  await expectStatus(disp, FLOW_EVENT, 'הוקצה');
+  await row(disp, FLOW_EVENT).getByText('רונית').waitFor({ timeout: TIMEOUT });
+  await shot(disp, '04-dispatcher-assigned');
+  step(4, `"${FLOW_EVENT}" assigned to רונית`);
+
+  // 5. Technician (separate browser session) sees only her events, including the new one.
+  const techCtx = await browser.newContext(ctxOpts);
+  const tech = await techCtx.newPage();
+  await login(tech, 'tech2', 'technician');
+  const card = tech.locator('a.event-card', { hasText: FLOW_EVENT });
+  await card.waitFor({ timeout: TIMEOUT });
+  await tech.locator('a.event-card', { hasText: 'תקלה במערכת התאורה' }).waitFor({ timeout: TIMEOUT });
+  if (await tech.locator('a.event-card', { hasText: 'תקלה במערכת המיזוג' }).count())
+    throw new Error('technician sees an event assigned to someone else');
+  await shot(tech, '05-technician-my-events');
+  step(5, 'technician sees the assigned event (and not other technicians\' events)');
+
+  // 6. Technician starts work; the dispatcher's open screen updates by itself.
+  await card.click();
+  await tech.getByRole('button', { name: 'התחל טיפול' }).click();
+  await tech.locator('.badge.st-InProgress').first().waitFor({ timeout: TIMEOUT });
+  await shot(tech, '06-technician-started-work');
+  await expectStatus(disp, FLOW_EVENT, 'בטיפול');
+  await shot(disp, '07-dispatcher-status-updated');
+  step(6, 'status changed by technician, dispatcher screen updated live');
+
+  console.log(`E2E passed. Screenshots in ${SHOTS}`);
+} catch (err) {
+  console.error('E2E failed:', err.message);
+  process.exitCode = 1;
+} finally {
+  await browser.close();
+}

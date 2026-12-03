@@ -23,11 +23,13 @@ FieldEvents.sln
 │   └── FieldEvents.Contracts/       חוזה Agent ↔ Server
 ├── tests/
 │   ├── FieldEvents.Domain.Tests/          42 בדיקות: State Machine, הרשאות, היסטוריה
-│   ├── FieldEvents.Api.IntegrationTests/  13 בדיקות: Flow מלא, Idempotency, הרשאות, Presence, התראות
+│   ├── FieldEvents.Api.IntegrationTests/  17 בדיקות: Flow מלא, Idempotency, הרשאות, Presence, התראות
 │   └── FieldEvents.Agent.Tests/           6 בדיקות: שרת למטה, Restart, כפילויות, Dead-letter
 ├── web/                             Angular 20 (Standalone, Signals, Zoneless)
 ├── db/schema.sql                    סקריפט SQL שנוצר מה-Migration (ל-DBA)
 ├── scripts/send-event.(sh|ps1)      סימולציה של מקור חיצוני
+├── scripts/seed-demo.(sh|mjs)       נתוני דמו: 5 אירועים דרך ה-Agent
+├── e2e/full-flow.mjs                בדיקת E2E בדפדפן (Playwright)
 ├── docker-compose.yml               SQL Server מקומי
 └── azure-pipelines.yml              CI/CD ב-Azure DevOps
 ```
@@ -80,6 +82,18 @@ cd web && npm install && npm start            # http://localhost:4200
 3. האירוע מופיע מיד בטבלה + Toast, בלי רענון.
 4. בחלון Incognito היכנסו כ-**tech1**: הסדרן רואה אותו "מחובר". הקצו לו את האירוע, והוא יקבל אותו מיד.
 
+**נתוני דמו:** `bash scripts/seed-demo.sh` (עם `run-demo.sh`) שולח 5 אירועים דרך ה-Agent, בדיוק כמו מקור חיצוני, ואז הסדרנית והטכנאים מביאים כל אירוע לסטטוס שלו דרך ה-API הרגיל. אין כתיבה ישירה למסד. הרצה חוזרת בטוחה (כפילויות נחסמות לפי `externalId`).
+
+| אירוע | עדיפות | סטטוס | טכנאי |
+|---|---|---|---|
+| תקלה במערכת המיזוג | גבוהה | בטיפול | אבי |
+| תקלה בחיישן טמפרטורה | רגילה | חדש (ממתין להקצאה) | — |
+| תקלה בתקשורת | גבוהה | הוקצה | יוסי |
+| תקלה במערכת התאורה | נמוכה | ממתין למידע | רונית |
+| דיווח על נזילת מים | גבוהה | חדש | — |
+
+עם פרופיל ה-HTTPS (פורטים 7100/7200): `API_URL=https://localhost:7100 AGENT_URL=https://localhost:7200 NODE_TLS_REJECT_UNAUTHORIZED=0 bash scripts/seed-demo.sh`.
+
 **הדגמת עמידות:** עצרו את ה-API, שלחו אירוע (ה-Agent מחזיר `202`), והריצו `curl -k https://localhost:7200/health` כדי לראות `pending: 1`. הפעילו את ה-API שוב: האירוע נמסר ומופיע אצל הסדרן.
 
 ### 5. התראות כשהדפדפן סגור (Web Push) – אופציונלי
@@ -101,7 +115,15 @@ cd web && npx ng build
 export FE_TEST_SQLSERVER="Server=localhost,1433;User Id=sa;Password=FieldEvents#2026;TrustServerCertificate=True"
 dotnet test tests/FieldEvents.Api.IntegrationTests
 ```
-צילומי הרצה (בדיקות, מסך סדרן, התאוששות אחרי נפילת ה-API, האירועים ב-SQL Server, Docker) נמצאים ב-`docs/evidence`.
+### בדיקת E2E בדפדפן (Playwright)
+מול מערכת רצה (`bash scripts/run-demo.sh`, מסד ריק):
+```bash
+npm install --no-save playwright && npx playwright install chromium
+node e2e/full-flow.mjs
+```
+התרחיש: כניסת סדרנית ← שליחת 5 אירועי הדמו דרך ה-Agent והופעתם במסך הפתוח בלי רענון ← הסטטוסים מתעדכנים במסך ← הקצאת "דיווח על נזילת מים" לרונית מתוך המסך ← רונית נכנסת ורואה רק את האירועים שלה ← רונית מתחילה טיפול ומסך הסדרנית מתעדכן בעצמו. צילום מסך בכל שלב (`screenshots/e2e`). הבדיקה רצה גם ב-GitHub Actions (job `ui-tests`).
+
+צילומי הרצה (בדיקות, מסך סדרן, התאוששות אחרי נפילת ה-API, האירועים ב-SQL Server, Docker) נמצאים ב-`docs/evidence`; צילומי ה-E2E ב-`docs/evidence/e2e`.
 
 ## משתמשי דמו
 | משתמש | תפקיד | סיסמה |

@@ -32,7 +32,7 @@ public sealed class EventCommands(
 
         // Assignment must reach the technician even if offline - NotificationService falls back to Web Push.
         await notifications.NotifyUsersAsync([technicianId], new UserNotification(
-            NotificationTypes.EventAssigned, $"הוקצה לך אירוע: {e.Title}", $"עדיפות: {e.Priority}",
+            NotificationTypes.EventAssigned, $"הוקצה לך אירוע: {e.Title}", $"עדיפות: {HebrewLabels.Of(e.Priority)}",
             $"/technician/events/{e.Id}", new { eventId = e.Id }), ct);
         await NotifyDispatchersUpdatedAsync(e, ct);
     }
@@ -132,7 +132,7 @@ public sealed class EventCommands(
         // Updates are informational for dispatchers - realtime only would also be acceptable;
         // routing is centralised in NotificationService either way.
         await notifications.NotifyDispatchersAsync(new UserNotification(
-            NotificationTypes.EventUpdated, $"עדכון אירוע: {e.Title}", $"סטטוס: {e.Status}", $"/dispatcher/events/{e.Id}",
+            NotificationTypes.EventUpdated, $"עדכון אירוע: {e.Title}", $"סטטוס: {HebrewLabels.Of(e.Status)}", $"/dispatcher/events/{e.Id}",
             e.ToSummary(names)), ct);
     }
 }

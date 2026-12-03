@@ -60,7 +60,7 @@ public sealed class IngestEventHandler(
         await notifications.NotifyDispatchersAsync(new UserNotification(
             NotificationTypes.EventCreated,
             Title: $"אירוע חדש: {fieldEvent.Title}",
-            Body: $"מקור: {fieldEvent.SourceId} | עדיפות: {fieldEvent.Priority}",
+            Body: $"מקור: {fieldEvent.SourceId} | עדיפות: {HebrewLabels.Of(fieldEvent.Priority)}",
             Url: $"/dispatcher/events/{fieldEvent.Id}",
             Payload: summary), ct);
 

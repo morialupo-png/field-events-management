@@ -135,6 +135,11 @@ jobs:
           }
           EOF
 
+      - name: E2E flow (Agent -> live dispatcher screen -> assign -> technician -> status)
+        run: node e2e/full-flow.mjs
+        env:
+          SHOTS_DIR: screenshots/e2e
+
       - name: Upload screenshots
         if: always()
         uses: actions/upload-artifact@v4
@@ -153,10 +158,11 @@ jobs:
 
           mkdir -p /tmp/ui-screenshots
           cp screenshots/*.png /tmp/ui-screenshots/
+          cp -r screenshots/e2e /tmp/ui-screenshots/
 
           git switch --orphan ui-screenshots
           mkdir -p docs/screenshots
-          cp /tmp/ui-screenshots/*.png docs/screenshots/
+          cp -r /tmp/ui-screenshots/. docs/screenshots/
 
           git add docs/screenshots
           git commit -m "Update UI screenshots"
