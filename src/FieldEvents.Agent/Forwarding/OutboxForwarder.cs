@@ -80,9 +80,10 @@ public sealed class OutboxForwarder(
 
     internal TimeSpan Backoff(int attempt)
     {
-        var baseSeconds = Math.Min(Math.Pow(2, Math.Min(attempt, 16)), options.Value.MaxRetryDelay.TotalSeconds);
-        var jitter = Random.Shared.NextDouble() * 0.2 * baseSeconds;
-        return TimeSpan.FromSeconds(baseSeconds + jitter);
+        // Cap first, then spread the delay over [80%, 100%] of it: the jitter still de-synchronises
+        // retries at the cap, and the delay never exceeds MaxRetryDelay.
+        var cappedSeconds = Math.Min(Math.Pow(2, Math.Min(attempt, 16)), options.Value.MaxRetryDelay.TotalSeconds);
+        return TimeSpan.FromSeconds(cappedSeconds * (0.8 + Random.Shared.NextDouble() * 0.2));
     }
 
     private async Task PurgeIfNeededAsync(CancellationToken ct)

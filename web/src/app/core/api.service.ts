@@ -1,6 +1,6 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
-import { EventDetails, EventSummary, Priority, TechnicianStatus } from './models';
+import { EventDetails, EventSummary, Priority, TechnicianStatus, TransferTarget } from './models';
 
 @Injectable({ providedIn: 'root' })
 export class ApiService {
@@ -8,7 +8,9 @@ export class ApiService {
 
   events() { return this.http.get<EventSummary[]>('/api/events'); }
   event(id: string) { return this.http.get<EventDetails>(`/api/events/${id}`); }
+  /** Dispatcher only: includes each technician's workload. */
   technicians() { return this.http.get<TechnicianStatus[]>('/api/technicians'); }
+  transferTargets() { return this.http.get<TransferTarget[]>('/api/technicians/transfer-targets'); }
 
   assign(id: string, technicianId: string) { return this.http.post<void>(`/api/events/${id}/assign`, { technicianId }); }
   transfer(id: string, toTechnicianId: string, note?: string) {

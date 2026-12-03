@@ -1,12 +1,13 @@
 import { DatePipe } from '@angular/common';
+import { HttpErrorResponse } from '@angular/common/http';
 import { Component, DestroyRef, computed, effect, inject, input, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
-import { RouterLink } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { ApiService } from '../../core/api.service';
 import { AuthService } from '../../core/auth.service';
-import { EventDetails, PRIORITY_LABELS, Priority, STATUS_LABELS, TRIGGER_LABELS, TechnicianStatus } from '../../core/models';
+import { EventDetails, PRIORITY_LABELS, Priority, STATUS_LABELS, TRIGGER_LABELS, TransferTarget } from '../../core/models';
 import { RealtimeService } from '../../core/realtime.service';
 import { ToastService } from '../../core/toast.service';
 
@@ -85,6 +86,8 @@ const UI_TRIGGERS: Record<string, string[]> = {
       </div>
     } @else if (notFound()) {
       <p class="error">האירוע לא נמצא או שאין לך הרשאה לצפות בו.</p>
+    } @else if (loadFailed()) {
+      <p class="error">לא ניתן לטעון את האירוע כרגע. נסו שוב בעוד רגע.</p>
     }
   `
 })
@@ -95,10 +98,12 @@ export class EventDetailsPage {
   protected readonly auth = inject(AuthService);
   private readonly api = inject(ApiService);
   private readonly toasts = inject(ToastService);
+  private readonly router = inject(Router);
 
   protected readonly data = signal<EventDetails | null>(null);
   protected readonly notFound = signal(false);
-  protected readonly technicians = signal<TechnicianStatus[]>([]);
+  protected readonly loadFailed = signal(false);
+  protected readonly technicians = signal<TransferTarget[]>([]);
   protected comment = '';
 
   protected readonly status = STATUS_LABELS;
@@ -115,20 +120,39 @@ export class EventDetailsPage {
 
   constructor() {
     effect(() => { this.load(this.id()); });
-    firstValueFrom(this.api.technicians()).then(t => this.technicians.set(t)).catch(() => {});
+    firstValueFrom(this.api.transferTargets()).then(t => this.technicians.set(t)).catch(() => {});
 
-    // Live refresh when something happens to this event.
-    inject(RealtimeService).notifications$.pipe(takeUntilDestroyed(inject(DestroyRef))).subscribe(n => {
+    // Live refresh when something happens to this event, and after a reconnect (events may
+    // have been missed while disconnected).
+    const realtime = inject(RealtimeService);
+    const destroyRef = inject(DestroyRef);
+    realtime.notifications$.pipe(takeUntilDestroyed(destroyRef)).subscribe(n => {
       const p = n.payload as { id?: string; eventId?: string };
       if ((p?.id ?? p?.eventId) === this.id()) this.load(this.id());
     });
+    realtime.resynced$.pipe(takeUntilDestroyed(destroyRef)).subscribe(() => this.load(this.id()));
   }
 
   private async load(id: string): Promise<void> {
     try {
       this.data.set(await firstValueFrom(this.api.event(id)));
-    } catch {
-      this.notFound.set(true);
+      this.notFound.set(false);
+      this.loadFailed.set(false);
+    } catch (e) {
+      const status = e instanceof HttpErrorResponse ? e.status : 0;
+      if (status === 401) return; // the auth interceptor signs the user out
+      if (status === 403 || status === 404) {
+        // No longer allowed to see it (e.g. transferred to another technician): drop the stale
+        // copy and go back to the list.
+        this.data.set(null);
+        this.notFound.set(true);
+        this.toasts.show({ title: 'אין לך יותר גישה לאירוע', body: 'ייתכן שהאירוע הועבר לטכנאי אחר.' });
+        await this.router.navigateByUrl(this.auth.homeFor(this.auth.role()));
+        return;
+      }
+      // Transient failure (network, 5xx): keep what is on screen and say it may be out of date.
+      this.loadFailed.set(this.data() === null);
+      this.toasts.show({ title: 'תקלת תקשורת', body: 'הנתונים במסך עשויים להיות לא עדכניים.', kind: 'error' });
     }
   }
 

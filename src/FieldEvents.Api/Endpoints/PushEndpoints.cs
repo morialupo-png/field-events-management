@@ -24,10 +24,11 @@ public static class PushEndpoints
             Results.Ok(new { publicKey = o.Value.PublicKey, enabled = o.Value.IsConfigured }));
 
         push.MapPost("/subscriptions", async (SubscribeRequest r, ICurrentUser user, IPushSubscriptionRepository repo,
-            IUnitOfWork uow, TimeProvider clock, CancellationToken ct) =>
+            IUnitOfWork uow, TimeProvider clock, IOptions<VapidOptions> vapid, CancellationToken ct) =>
         {
-            if (!Uri.TryCreate(r.Endpoint, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
-                return Results.ValidationProblem(new Dictionary<string, string[]> { ["endpoint"] = ["Must be an https URL."] });
+            // The server later POSTs to this URL, so only known push services are accepted (SSRF).
+            if (!vapid.Value.IsAllowedEndpoint(r.Endpoint))
+                return Results.ValidationProblem(new Dictionary<string, string[]> { ["endpoint"] = ["Must be an https URL of a known push service."] });
 
             var existing = await repo.FindByEndpointAsync(r.Endpoint, ct);
             if (existing is null) repo.Add(new PushSubscription(user.UserId, r.Endpoint, r.Keys.P256dh, r.Keys.Auth, clock.GetUtcNow()));

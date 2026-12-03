@@ -4,6 +4,7 @@ using FieldEvents.Application.Notifications;
 using FieldEvents.Domain.Common;
 using FieldEvents.Domain.Events;
 using FieldEvents.Domain.Users;
+using Microsoft.Extensions.Logging;
 
 namespace FieldEvents.Application.Events;
 
@@ -19,7 +20,8 @@ public sealed class EventCommands(
     IUnitOfWork uow,
     ICurrentUser currentUser,
     NotificationService notifications,
-    TimeProvider clock)
+    TimeProvider clock,
+    ILogger<EventCommands> logger)
 {
     public async Task AssignAsync(Guid eventId, Guid technicianId, CancellationToken ct)
     {
@@ -118,7 +120,15 @@ public sealed class EventCommands(
 
     private async Task NotifyDispatchersUpdatedAsync(FieldEvent e, CancellationToken ct)
     {
-        var names = await users.GetDisplayNamesAsync(e.AssignedTechnicianId is { } t ? [t] : [], ct);
+        // Runs after the commit: a failure here (e.g. the name lookup) must not turn a saved
+        // action into an error for the user. It is logged; screens reload from the API anyway.
+        IReadOnlyDictionary<Guid, string> names;
+        try { names = await users.GetDisplayNamesAsync(e.AssignedTechnicianId is { } t ? [t] : [], ct); }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogError(ex, "Failed to build the update notification for event {EventId}", e.Id);
+            return;
+        }
         // Updates are informational for dispatchers - realtime only would also be acceptable;
         // routing is centralised in NotificationService either way.
         await notifications.NotifyDispatchersAsync(new UserNotification(

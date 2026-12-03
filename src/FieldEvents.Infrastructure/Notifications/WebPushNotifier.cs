@@ -16,6 +16,25 @@ public sealed class VapidOptions
     public string PublicKey { get; set; } = "";
     public string PrivateKey { get; set; } = "";
     public bool IsConfigured => !string.IsNullOrWhiteSpace(PublicKey) && !string.IsNullOrWhiteSpace(PrivateKey);
+
+    /// <summary>
+    /// Push services the server may call (host or parent domain). The endpoint URL comes from the
+    /// client, so without this list the server could be pointed at an arbitrary host (SSRF).
+    /// Defaults: Chrome/Edge (FCM), Firefox, Windows (WNS), Safari. Override in configuration.
+    /// </summary>
+    public string[] AllowedEndpointHosts { get; set; } =
+        ["fcm.googleapis.com", "push.services.mozilla.com", "notify.windows.com", "push.apple.com"];
+
+    /// <summary>https, default port, a DNS name (no IP literal) under an allowed push-service domain.</summary>
+    public bool IsAllowedEndpoint(string endpoint) =>
+        Uri.TryCreate(endpoint, UriKind.Absolute, out var uri)
+        && uri.Scheme == Uri.UriSchemeHttps
+        && uri.IsDefaultPort
+        && string.IsNullOrEmpty(uri.UserInfo)
+        && uri.HostNameType == UriHostNameType.Dns
+        && AllowedEndpointHosts.Any(h =>
+            uri.Host.Equals(h, StringComparison.OrdinalIgnoreCase) ||
+            uri.Host.EndsWith("." + h, StringComparison.OrdinalIgnoreCase));
 }
 
 /// <summary>
@@ -49,6 +68,12 @@ public sealed class WebPushNotifier(
 
         foreach (var s in subs)
         {
+            // Defence in depth: never call a host outside the allow-list, even if one was stored earlier.
+            if (!vapid.IsAllowedEndpoint(s.Endpoint))
+            {
+                logger.LogWarning("Skipping push subscription {SubscriptionId}: endpoint host is not an allowed push service", s.Id);
+                continue;
+            }
             try
             {
                 await Client.SendNotificationAsync(new WebPush.PushSubscription(s.Endpoint, s.P256dh, s.Auth), payload, details, ct);

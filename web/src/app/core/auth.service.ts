@@ -33,6 +33,12 @@ export class AuthService {
     this.router.navigateByUrl('/login');
   }
 
+  /** Signed in and the token has not expired yet (the server would reject an expired one). */
+  hasValidToken(): boolean {
+    const s = this._session();
+    return !!s && new Date(s.expiresAt) > new Date();
+  }
+
   token(): string | null {
     return this._session()?.accessToken ?? null;
   }

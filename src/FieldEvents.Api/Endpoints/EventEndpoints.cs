@@ -51,8 +51,14 @@ public static class EventEndpoints
         { await c.RequestClaimAsync(id, ct); return Results.Accepted(); })
             .RequireAuthorization(Policies.Technician);
 
+        // Workload of every technician: dispatcher only.
         app.MapGet("/api/technicians", (TechnicianQueries q, CancellationToken ct) => q.ListAsync(ct))
-            .RequireAuthorization(Policies.AnyUser) // technicians need the list to pick a transfer target
+            .RequireAuthorization(Policies.Dispatcher)
+            .WithTags("Technicians");
+
+        // Transfer targets (name + online), without workload: any signed-in user.
+        app.MapGet("/api/technicians/transfer-targets", (TechnicianQueries q, CancellationToken ct) => q.ListTransferTargetsAsync(ct))
+            .RequireAuthorization(Policies.AnyUser)
             .WithTags("Technicians");
 
         return app;

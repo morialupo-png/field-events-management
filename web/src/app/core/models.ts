@@ -41,6 +41,8 @@ export interface Comment { id: string; authorName: string; text: string; created
 export interface EventDetails { event: EventSummary; history: StatusChange[]; comments: Comment[]; }
 
 export interface TechnicianStatus { id: string; displayName: string; isOnline: boolean; activeEventCount: number; }
+/** Transfer targets: no workload data (that is dispatcher-only). */
+export interface TransferTarget { id: string; displayName: string; isOnline: boolean; }
 
 /** Same envelope for SignalR messages and Web Push payloads. */
 export interface AppNotification<T = unknown> {

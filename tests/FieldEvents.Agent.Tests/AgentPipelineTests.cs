@@ -125,9 +125,11 @@ public sealed class AgentPipelineTests : IAsyncLifetime
     [Fact]
     public void Backoff_grows_exponentially_and_is_capped()
     {
-        Assert.InRange(_forwarder.Backoff(1).TotalSeconds, 2, 2.4);
-        Assert.InRange(_forwarder.Backoff(5).TotalSeconds, 32, 38.4);
-        Assert.InRange(_forwarder.Backoff(50).TotalSeconds, 300, 360);
+        Assert.InRange(_forwarder.Backoff(1).TotalSeconds, 1.6, 2);
+        Assert.InRange(_forwarder.Backoff(5).TotalSeconds, 25.6, 32);
+        // The cap (5 minutes) holds after jitter, on every draw.
+        for (var i = 0; i < 200; i++)
+            Assert.InRange(_forwarder.Backoff(50).TotalSeconds, 240, 300);
     }
 
     private sealed class FakeServer : HttpMessageHandler

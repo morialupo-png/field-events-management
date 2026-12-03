@@ -93,7 +93,7 @@ dotnet user-secrets set "WebPush:PrivateKey" "<private>"
 
 ## בדיקות
 ```bash
-dotnet test        # 62 בדיקות: Domain, אינטגרציה (API אמיתי in-memory), אמינות Agent
+dotnet test        # 65 בדיקות: Domain, אינטגרציה (API אמיתי in-memory), אמינות Agent
 cd web && npx ng build
 ```
 בדיקות האינטגרציה רצות כברירת מחדל על SQLite. להרצה מול SQL Server (כל בדיקה יוצרת מסד זמני דרך ה-Migrations ומוחקת אותו):
@@ -143,6 +143,7 @@ dotnet test tests/FieldEvents.Api.IntegrationTests
 * **מפתחות GUID שנוצרים ב-Domain:** נוסף `ValueGeneratedNever`. בלעדיו EF מתייחס לרשומות היסטוריה חדשות כ-Modified במקום Added.
 * **השוואה לטיוטה מ-ChatGPT:** נוסף Unique על `(SourceId, ExternalId)` בשרת (קו הגנה שני מפני כפילויות, עם בדיקה), ותיעוד של אובדן דיסק ב-Agent, Rotation למפתחות, מדדי ניטור ו-Transactional Outbox בשרת כשלב הבא.
 * **Code Review ותיקונים:** כשל בשליפת נמעני התראה החזיר `500` על פעולה שהצליחה (תוקן + בדיקה); Logout לא ביטל את רישום ה-Push של המכשיר (תוקן); חיבור SignalR חוזר אחרי Logout (תוקן); טעינת טכנאים מיותרת אצל טכנאי אחרי Reconnect (תוקן); חיבור SignalR פתוח לא נסגר כשתוקף הטוקן פג (תוקן + בדיקה).
+* **סקירה נוספת (ChatGPT), 7 ממצאים, כולם אומתו מול הקוד ותוקנו:** חיבור SignalR לא חזר אחרי ניתוק ארוך (תוקן, נבדק בדפדפן); מסך אירוע המשיך להציג מידע אחרי שהאירוע הועבר לטכנאי אחר (תוקן, נבדק בדפדפן); מסך אירוע לא נטען מחדש אחרי Reconnect (תוקן); `Endpoint` של Push התקבל מכל כתובת HTTPS (רשימה מותרת של שירותי Push + בדיקה); כשל בשליפת שמות אחרי שמירה החזיר שגיאה (תוקן + בדיקה); טכנאי ראה את עומס הטכנאים האחרים (נקודת קצה נפרדת להעברה + בדיקה); Jitter עקף את תקרת ה-Retry של ה-Agent (תוקן + בדיקה).
 * **חבילת `Microsoft.AspNetCore.SignalR.Core 1.2.0` – נדחתה** (ישנה). הוחלפה ב-`FrameworkReference` ל-ASP.NET Core.
 * **אזהרות פגיעות ידועות** (SQLitePCLRaw, System.Security.Cryptography.Pkcs) **טופלו** במעבר ל-Central Package Management ועדכון גרסאות.
 * **RabbitMQ בין ה-Agent לשרת – נדחה** לטובת REST + Outbox (נימוק בסעיף 3.5 במסמך הארכיטקטורה). **MediatR – נדחה** (מעט Use cases, רישיון מסחרי בגרסאות חדשות).
