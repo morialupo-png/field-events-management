@@ -51,6 +51,8 @@ jobs:
       - name: Build Angular
         run: npm run build
   ui-tests:
+   permissions:
+      contents: write
     name: Playwright UI Tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -143,3 +145,19 @@ jobs:
             demo.log
             .demo/*.log
           retention-days: 7
+      - name: Publish screenshots to GitHub
+        if: success() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          mkdir -p /tmp/ui-screenshots
+          cp screenshots/*.png /tmp/ui-screenshots/
+
+          git switch --orphan ui-screenshots
+          mkdir -p docs/screenshots
+          cp /tmp/ui-screenshots/*.png docs/screenshots/
+
+          git add docs/screenshots
+          git commit -m "Update UI screenshots"
+          git push --force origin ui-screenshots
