@@ -30,6 +30,41 @@ jobs:
       - name: Run Tests
         run: dotnet test FieldEvents.sln --no-build
 
+  sqlserver-tests:
+    name: Integration Tests on SQL Server
+    runs-on: ubuntu-latest
+
+    services:
+      sqlserver:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: 'Y'
+          MSSQL_SA_PASSWORD: 'FieldEvents#2026'
+        ports:
+          - 1433:1433
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Wait for SQL Server
+        run: |
+          for i in $(seq 1 60); do
+            (echo > /dev/tcp/localhost/1433) 2>/dev/null && break
+            sleep 2
+          done
+          sleep 10
+          docker exec "$(docker ps -q --filter ancestor=mcr.microsoft.com/mssql/server:2022-latest)" \
+            /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P 'FieldEvents#2026' -Q "SELECT @@VERSION"
+
+      - name: Run integration tests against SQL Server
+        env:
+          FE_TEST_SQLSERVER: 'Server=localhost,1433;User Id=sa;Password=FieldEvents#2026;TrustServerCertificate=True;Encrypt=True'
+        run: dotnet test tests/FieldEvents.Api.IntegrationTests --logger "console;verbosity=normal"
+
   frontend:
     name: Angular Build
     runs-on: ubuntu-latest
