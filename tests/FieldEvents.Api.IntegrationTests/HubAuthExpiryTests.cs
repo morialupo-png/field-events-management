@@ -14,7 +14,9 @@ public sealed class HubAuthExpiryTests : IClassFixture<ApiFactory>
     [Fact]
     public async Task Hub_connection_is_closed_when_the_token_expires()
     {
-        var conn = await _f.ConnectHubAsync(ShortLivedToken(ApiFactory.Tech1Id, TimeSpan.FromSeconds(3)));
+        // Start the server first (database setup can take seconds), so the short token is still valid at connect.
+        await _f.CreateClient().GetAsync("/health");
+        var conn = await _f.ConnectHubAsync(ShortLivedToken(ApiFactory.Tech1Id, TimeSpan.FromSeconds(5)));
         var closed = new TaskCompletionSource();
         conn.Closed += _ => { closed.TrySetResult(); return Task.CompletedTask; };
 
