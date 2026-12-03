@@ -50,3 +50,96 @@ jobs:
 
       - name: Build Angular
         run: npm run build
+  ui-tests:
+    name: Playwright UI Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Start application
+        run: |
+          mkdir -p screenshots
+          nohup bash scripts/run-demo.sh > demo.log 2>&1 &
+          for i in $(seq 1 240); do
+            if curl -fs http://localhost:4200 > /dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          cat demo.log
+          exit 1
+
+      - name: Install Playwright
+        run: |
+          npm install --no-save --package-lock=false playwright
+          npx playwright install --with-deps chromium
+
+      - name: Capture UI screenshots
+        run: |
+          node --input-type=module <<'EOF'
+          import { chromium } from 'playwright';
+
+          const browser = await chromium.launch({
+            headless: true
+          });
+
+          try {
+            for (const [user, route] of [
+              ['dispatcher', 'dispatcher'],
+              ['tech1', 'technician']
+            ]) {
+              const context = await browser.newContext({
+                viewport: { width: 1600, height: 1000 }
+              });
+
+              const page = await context.newPage();
+
+              await page.goto('http://localhost:4200/login');
+              await page.locator('select[name="user"]').selectOption(user);
+              await page.locator('input[name="password"]').fill('Demo123!');
+
+              await page.screenshot({
+                path: `screenshots/${user}-login.png`,
+                fullPage: true
+              });
+
+              await page.locator('button[type="submit"]').click();
+
+              await page.waitForURL(`**/${route}`, {
+                timeout: 30000
+              });
+
+              await page.waitForTimeout(2000);
+
+              await page.screenshot({
+                path: `screenshots/${user}-dashboard.png`,
+                fullPage: true
+              });
+
+              await context.close();
+            }
+          } finally {
+            await browser.close();
+          }
+          EOF
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: FieldEvents-Screenshots
+          path: |
+            screenshots/
+            demo.log
+            .demo/*.log
+          retention-days: 7
