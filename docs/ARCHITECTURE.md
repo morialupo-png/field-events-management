@@ -1,7 +1,9 @@
 # <span dir="rtl">מסמך ארכיטקטורה – Field Event Management System</span>
 
-<span dir="rtl">מטלת בית, מכרז 82-2026 · מוריה ויזל. המבנה לפי סעיף 7א.
-כל רכיב מסומן כממומש או כמתוכנן, ותוצאות מופיעות רק אם הורצו.</span>
+<span dir="rtl">מטלת בית, מכרז 82-2026 · מוריה ויזל. הקוד:
+[github.com/morialupo-png/field-events-management](https://github.com/morialupo-png/field-events-management).
+המבנה לפי סעיף 7א. כל רכיב מסומן כממומש או כמתוכנן, ותוצאות מופיעות רק
+אם הורצו.</span>
 
 ## <span dir="rtl">תקציר</span>
 
@@ -26,8 +28,8 @@
 
 ## <span dir="rtl">1. תרשים ארכיטקטורה</span>
 
-<img src="architecture-media/image1.png"
-style="width:6in;height:4.75893in" alt="תרשים 1 · ארכיטקטורת המערכת" />
+<img src="architecture-media/image1.png" style="width:6in;height:4.75893in"
+alt="תרשים 1 · ארכיטקטורת המערכת" />
 
 תרשים 1 · ארכיטקטורת המערכת
 
@@ -48,8 +50,8 @@ style="width:6in;height:4.75893in" alt="תרשים 1 · ארכיטקטורת ה�
 
 ### <span dir="rtl">2.1 תקשורת בזמן אמת מול התראות למשתמש לא מחובר</span>
 
-<img src="architecture-media/image2.png"
-style="width:6in;height:3.75in" alt="תרשים 2 · בחירת ערוץ ההתראה" />
+<img src="architecture-media/image2.png" style="width:6in;height:3.75in"
+alt="תרשים 2 · בחירת ערוץ ההתראה" />
 
 תרשים 2 · בחירת ערוץ ההתראה
 
@@ -176,8 +178,7 @@ Push: המקור שולח בקשת HTTPS לנתיב POST /sources/{sourceId}/eve
 <span dir="rtl">**הבחירה:** טבלת מעברים אחת בקוד (EventStateMachine). כל
 מעבר הוא פעולה עסקית (Trigger), וכל מה שלא מופיע בטבלה אסור.</span>
 
-<img src="architecture-media/image3.png"
-style="width:6in;height:3.26786in"
+<img src="architecture-media/image3.png" style="width:6in;height:3.26786in"
 alt="תרשים 3 · State Machine של אירוע · 6 מצבים, 13 מעברים" />
 
 תרשים 3 · State Machine של אירוע · 6 מצבים, 13 מעברים
@@ -208,8 +209,8 @@ alt="תרשים 3 · State Machine של אירוע · 6 מצבים, 13 מעבר�
 
 ## <span dir="rtl">5. מודל נתונים</span>
 
-<img src="architecture-media/image4.png"
-style="width:6in;height:3.375in" alt="תרשים 4 · מודל נתונים (ERD)" />
+<img src="architecture-media/image4.png" style="width:6in;height:3.375in"
+alt="תרשים 4 · מודל נתונים (ERD)" />
 
 תרשים 4 · מודל נתונים (ERD)
 
@@ -314,8 +315,8 @@ Refresh דרך OIDC מתוכנן.</span>
 
 # <span dir="rtl">חלק ב' – Flow מקצה לקצה</span>
 
-<img src="architecture-media/image5.png"
-style="width:6in;height:3.3125in" alt="תרשים 5 · ה-Flow מקצה לקצה" />
+<img src="architecture-media/image5.png" style="width:6in;height:3.3125in"
+alt="תרשים 5 · ה-Flow מקצה לקצה" />
 
 תרשים 5 · ה-Flow מקצה לקצה
 
@@ -415,36 +416,36 @@ style="width:6in;height:3.3125in" alt="תרשים 5 · ה-Flow מקצה לקצה
 <span dir="rtl">**1. הבדיקות האוטומטיות:** כל 62 הבדיקות עוברות. בדיקות
 האינטגרציה עוברות גם מול SQL Server.</span>
 
-<img src="architecture-media/image6.png"
-style="width:6in;height:1.57091in" alt="תוצאות dotnet test" />
+<img src="architecture-media/image6.png" style="width:6in;height:1.57091in"
+alt="תוצאות dotnet test" />
 
 <span dir="rtl">**2. מסך הסדרן:** אירועים שנשלחו מהמקור, דרך ה-Agent,
 מופיעים בלי רענון.</span>
 
-<img src="architecture-media/image7.png"
-style="width:6in;height:2.4375in" alt="מסך הסדרן" />
+<img src="architecture-media/image7.png" style="width:6in;height:2.4375in"
+alt="מסך הסדרן" />
 
 <span dir="rtl">**2א. מסך הטכנאי (מסך נפרד, נתיב /technician):** הסדרן
 הקצה אירוע, והטכנאי קיבל אותו מיד עם התראה. הוא רואה רק את האירועים
 שמוקצים לו.</span>
 
-<img src="architecture-media/image8.png"
-style="width:6in;height:2.4375in" alt="מסך הטכנאי" />
+<img src="architecture-media/image8.png" style="width:6in;height:2.4375in"
+alt="מסך הטכנאי" />
 
 <span dir="rtl">**3. קליטה אחרי חזרת השרת:** ה-API כבוי, ה-Agent מאשר את
 האירוע ושומר אותו בתור (pending: 1). אחרי הפעלת ה-API האירוע נמסר
 (pending: 0).</span>
 
-<img src="architecture-media/image9.png"
-style="width:6in;height:1.68545in" alt="התאוששות אחרי נפילת השרת" />
+<img src="architecture-media/image9.png" style="width:6in;height:1.68545in"
+alt="התאוששות אחרי נפילת השרת" />
 
 <span dir="rtl">**4. האירועים ב-SQL Server:** כל אירוע נשמר פעם אחת, עם
 רשומת היסטוריה. גם RECOVERY-1 מסעיף 3.</span>
 
-<img src="architecture-media/image10.png"
-style="width:6in;height:1.45636in" alt="האירועים במסד הנתונים" />
+<img src="architecture-media/image10.png" style="width:6in;height:1.45636in"
+alt="האירועים במסד הנתונים" />
 
 **5. SQL Server ב-Docker:**
 
-<img src="architecture-media/image11.png"
-style="width:6in;height:0.54in" alt="docker compose ps" />
+<img src="architecture-media/image11.png" style="width:6in;height:0.54in"
+alt="docker compose ps" />
