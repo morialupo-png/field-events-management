@@ -51,12 +51,12 @@ jobs:
       - name: Build Angular
         run: npm run build
   ui-tests:
-    permissions:
-      contents: write
     name: Playwright UI Tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
-
+    permissions:
+          contents: write
+          
     steps:
       - uses: actions/checkout@v4
 
