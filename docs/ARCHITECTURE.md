@@ -405,8 +405,10 @@ alt="תרשים 5 · ה-Flow מקצה לקצה" />
 
 # <span dir="rtl">נספח – הוכחות הרצה</span>
 
-<span dir="rtl">כל ההרצות על SQL Server 2022 ב-Docker, לפי ההוראות
-ב-README. הקבצים נמצאים ב-docs/evidence.</span>
+<span dir="rtl">ההרצות הידניות היו על SQL Server 2022 ב-Docker, לפי
+ההוראות ב-README. בנוסף, בכל דחיפה ל-main רץ CI ב-GitHub Actions: Build,
+כל הבדיקות, בדיקות האינטגרציה מול SQL Server 2022 אמיתי, Build של
+Angular ובדיקת E2E בדפדפן. הקבצים נמצאים ב-docs/evidence.</span>
 
 - <span dir="rtl">**בדיקת אינטגרציה:** מריצה את השרת האמיתי, מחברת סדרן
   ל-SignalR, שולחת אירוע כ-Agent ובודקת שההתראה הגיעה. עוברת מול SQLite
@@ -416,28 +418,34 @@ alt="תרשים 5 · ה-Flow מקצה לקצה" />
   הופיע במסך הסדרן בלי רענון. שליחה חוזרת החזירה duplicate, ומפתח מקור
   שגוי החזיר 401.</span>
 
+- <span dir="rtl">**בדיקת E2E בדפדפן (Playwright, רצה גם ב-CI):** 5
+  אירועי דמו נשלחים דרך ה-Agent ומופיעים אצל הסדרן בלי רענון. הסדרן מקצה
+  אירוע לטכנאית מתוך המסך, היא רואה רק את האירועים שלה ומתחילה טיפול,
+  ומסך הסדרן מתעדכן בעצמו. צילום בכל שלב ב-docs/evidence/e2e.</span>
+
 - <span dir="rtl">**תקלה אמיתית בהרצה:** ה-Agent לא הגיע לשרת (תעודת
   פיתוח לא מאושרת). האירוע נשאר בתור, ואחרי התיקון נמסר ונשמר פעם
   אחת.</span>
 
-<span dir="rtl">**1. הבדיקות האוטומטיות:** כל 65 הבדיקות עוברות. בדיקות
-האינטגרציה עוברות גם מול SQL Server.</span>
+<span dir="rtl">**1. הבדיקות האוטומטיות:** כל 65 הבדיקות עוברות, מקומית
+וב-GitHub Actions. 17 בדיקות האינטגרציה רצות ב-CI גם מול SQL Server 2022
+אמיתי.</span>
 
 <img src="architecture-media/image6.png" style="width:6in;height:0.89455in"
 alt="תוצאות dotnet test" />
 
-<span dir="rtl">**2. מסך הסדרן:** אירועים שנשלחו מהמקור, דרך ה-Agent,
-מופיעים בלי רענון.</span>
+<span dir="rtl">**2. מסך הסדרן (מתוך בדיקת ה-E2E):** 5 אירועי דמו שנשלחו
+דרך ה-Agent, בסטטוסים שונים. הטכנאית התחילה טיפול ב"דיווח על נזילת מים",
+והמסך התעדכן בלי רענון.</span>
 
-<img src="architecture-media/image7.png" style="width:6in;height:2.4375in"
+<img src="architecture-media/image7.png" style="width:6in;height:3.75in"
 alt="מסך הסדרן" />
 
-<span dir="rtl">**2א. מסך הטכנאי (מסך נפרד, נתיב /technician):** הסדרן
-הקצה אירוע, והטכנאי קיבל אותו מיד עם התראה. הוא רואה רק את האירועים
-שמוקצים לו.</span>
+<span dir="rtl">**2א. מסך הטכנאית (מסך נפרד, נתיב /technician):**
+הטכנאית רואה רק את שני האירועים שהוקצו לה.</span>
 
-<img src="architecture-media/image8.png" style="width:6in;height:2.4375in"
-alt="מסך הטכנאי" />
+<img src="architecture-media/image8.png" style="width:6in;height:1.08333in"
+alt="מסך הטכנאית" />
 
 <span dir="rtl">**3. קליטה אחרי חזרת השרת:** ה-API כבוי, ה-Agent מאשר את
 האירוע ושומר אותו בתור (pending: 1). אחרי הפעלת ה-API האירוע נמסר
