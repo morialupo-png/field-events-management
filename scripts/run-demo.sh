@@ -15,18 +15,22 @@ trap cleanup EXIT INT TERM
 
 [ -d web/node_modules ] || (cd web && npm ci --no-audit --no-fund)
 
+# Build once: two parallel `dotnet run` builds of the shared projects can collide.
+echo "Building..."
+dotnet build src/FieldEvents.Api > .demo/build.log 2>&1 && dotnet build src/FieldEvents.Agent >> .demo/build.log 2>&1 || { cat .demo/build.log; exit 1; }
+
 echo "Starting server API on :5100 (log: .demo/api.log)"
 Database__Provider=Sqlite \
 ConnectionStrings__FieldEvents="Data Source=$ROOT/.demo/fieldevents.db" \
 ASPNETCORE_URLS=http://0.0.0.0:5100 \
-  dotnet run --project src/FieldEvents.Api --no-launch-profile > .demo/api.log 2>&1 &
+  dotnet run --project src/FieldEvents.Api --no-build --no-launch-profile > .demo/api.log 2>&1 &
 pids+=($!)
 
 echo "Starting Agent on :5200 (log: .demo/agent.log)"
 Agent__ServerBaseUrl=http://localhost:5100 \
 Agent__OutboxPath="$ROOT/.demo/agent-outbox.db" \
 ASPNETCORE_URLS=http://0.0.0.0:5200 \
-  dotnet run --project src/FieldEvents.Agent --no-launch-profile > .demo/agent.log 2>&1 &
+  dotnet run --project src/FieldEvents.Agent --no-build --no-launch-profile > .demo/agent.log 2>&1 &
 pids+=($!)
 
 wait_for() {

@@ -113,7 +113,7 @@ jobs:
             fi
             sleep 2
           done
-          cat demo.log
+          cat demo.log .demo/*.log || true
           exit 1
 
       - name: Install Playwright
