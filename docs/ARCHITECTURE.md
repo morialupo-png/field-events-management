@@ -437,7 +437,7 @@ Angular ובדיקת E2E בדפדפן. הקבצים נמצאים ב-docs/evidenc
 וב-GitHub Actions. 19 בדיקות האינטגרציה רצות ב-CI גם מול SQL Server 2022
 אמיתי.</span>
 
-<img src="architecture-media/image6.png" style="width:6in;height:0.89455in"
+<img src="architecture-media/image6.png" style="width:6in;height:0.91636in"
 alt="תוצאות dotnet test" />
 
 <span dir="rtl">**2. מסך הסדרן (מתוך בדיקת ה-E2E):** 5 אירועי דמו שנשלחו
