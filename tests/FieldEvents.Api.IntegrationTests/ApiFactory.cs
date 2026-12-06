@@ -26,6 +26,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
     public static readonly Guid DispatcherId = DbSeeder.DemoUsers[0].Id;
     public static readonly Guid Tech1Id = DbSeeder.DemoUsers[1].Id;
     public static readonly Guid Tech2Id = DbSeeder.DemoUsers[2].Id;
+    public static readonly Guid Tech3Id = DbSeeder.DemoUsers[3].Id;
 
     public static bool UsesSqlServer => !string.IsNullOrWhiteSpace(SqlServerBase);
 

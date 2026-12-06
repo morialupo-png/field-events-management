@@ -23,7 +23,7 @@ FieldEvents.sln
 │   └── FieldEvents.Contracts/       חוזה Agent ↔ Server
 ├── tests/
 │   ├── FieldEvents.Domain.Tests/          42 בדיקות: State Machine, הרשאות, היסטוריה
-│   ├── FieldEvents.Api.IntegrationTests/  20 בדיקות: Flow מלא, Idempotency, הרשאות, Presence, התראות, Web Push
+│   ├── FieldEvents.Api.IntegrationTests/  24 בדיקות: Flow מלא, Idempotency, הרשאות, Presence, התראות, Web Push
 │   └── FieldEvents.Agent.Tests/           8 בדיקות: שרת למטה, Restart, כפילויות, Dead-letter, HTTPS
 ├── web/                             Angular 20 (Standalone, Signals, Zoneless)
 ├── db/schema.sql                    סקריפט SQL שנוצר מה-Migration (ל-DBA)
@@ -107,12 +107,14 @@ dotnet user-secrets set "WebPush:PrivateKey" "<private>"
 
 **מה נבדק אוטומטית ב-CI ומה לא:**
 * **צד השרת** (`WebPushDeliveryTests`): מפתחות VAPID זמניים, רישום מנוי לטכנאי, הקצאה כשהטכנאי לא מחובר. הבקשה לשירות ה-Push נלכדת במקום להישלח, ונבדקת: חתימת VAPID תקפה, וההודעה מתפענחת רק עם מפתחות המנוי ומכילה את הכותרת והקישור לאירוע.
+* **הצפנה לפי RFC 8291:** השרת שולח עם הספרייה `Lib.Net.Http.WebPush`, בקידוד `aes128gcm` ובכותרת `Authorization: vapid t=..., k=...`. הבדיקה מפענחת את ההודעה לפי התקן עצמו, ולכן תיכשל אם הקידוד ישתנה.
+* **מקרים נוספים בצד השרת:** סדרן שלא מחובר מקבל Push על אירוע חדש עם קישור לאירוע; מנוי שעליו שירות ה-Push עונה `404` או `410` נמחק ולא נשלח אליו שוב.
 * **ה-Service Worker** (שלב 8 ב-E2E): הודעת Push מוצגת כהתראה, ולחיצה עליה פותחת את האירוע. ההודעה מוזרקת ל-Service Worker בתוך הדפדפן.
 * **לא נבדק:** מסירה בפועל דרך שירות ה-Push (FCM) והצגת התראת מערכת כשהדפדפן סגור לגמרי. את זה אפשר לבדוק רק במחשב אמיתי, לפי השלבים למעלה.
 
 ## בדיקות
 ```bash
-dotnet test        # 70 בדיקות: Domain, אינטגרציה (API אמיתי in-memory), אמינות Agent
+dotnet test        # 74 בדיקות: Domain, אינטגרציה (API אמיתי in-memory), אמינות Agent
 cd web && npx ng build
 ```
 בדיקות האינטגרציה רצות כברירת מחדל על SQLite. להרצה מול SQL Server (כל בדיקה יוצרת מסד זמני דרך ה-Migrations ומוחקת אותו):
@@ -172,6 +174,7 @@ node e2e/full-flow.mjs
 * **השוואה לטיוטה מ-ChatGPT:** נוסף Unique על `(SourceId, ExternalId)` בשרת (קו הגנה שני מפני כפילויות, עם בדיקה), ותיעוד של אובדן דיסק ב-Agent, Rotation למפתחות, מדדי ניטור ו-Transactional Outbox בשרת כשלב הבא.
 * **Code Review ותיקונים:** כשל בשליפת נמעני התראה החזיר `500` על פעולה שהצליחה (תוקן + בדיקה); Logout לא ביטל את רישום ה-Push של המכשיר (תוקן); חיבור SignalR חוזר אחרי Logout (תוקן); טעינת טכנאים מיותרת אצל טכנאי אחרי Reconnect (תוקן); חיבור SignalR פתוח לא נסגר כשתוקף הטוקן פג (תוקן + בדיקה).
 * **סקירה נוספת (ChatGPT), 7 ממצאים, כולם אומתו מול הקוד ותוקנו:** חיבור SignalR לא חזר אחרי ניתוק ארוך (תוקן, נבדק בדפדפן); מסך אירוע המשיך להציג מידע אחרי שהאירוע הועבר לטכנאי אחר (תוקן, נבדק בדפדפן); מסך אירוע לא נטען מחדש אחרי Reconnect (תוקן); `Endpoint` של Push התקבל מכל כתובת HTTPS (רשימה מותרת של שירותי Push + בדיקה); כשל בשליפת שמות אחרי שמירה החזיר שגיאה (תוקן + בדיקה); טכנאי ראה את עומס הטכנאים האחרים (נקודת קצה נפרדת להעברה + בדיקה); Jitter עקף את תקרת ה-Retry של ה-Agent (תוקן + בדיקה).
+* **בדיקה חיצונית על הצפנת Push:** הספרייה הקודמת (`WebPush` 1.0.13) שלחה בקידוד `aesgcm` הישן, במקום `aes128gcm` שמוגדר ב-RFC 8291. הוחלפה ב-`Lib.Net.Http.WebPush` 3.3.1, והבדיקות עודכנו לפענח לפי RFC 8291. נוספו בדיקות ל-Push לסדרן לא מחובר, למחיקת מנוי שפג, ולמשתמש עם שתי לשוניות (נשאר מחובר עד שהלשונית האחרונה נסגרת).
 * **סקירה שלישית (ChatGPT), 4 ממצאים + תיקון README, כולם אומתו מול הקוד ותוקנו:** משתמשי דמו נוצרו גם ב-Production (מוגבל ל-Development/Testing + בדיקה); לחיצה על התראת Push בלי חיבור הובילה אחרי הכניסה לדשבורד ולא לאירוע (`returnUrl` שמוגבל לאזור של התפקיד, נבדק ב-E2E); ביטול, הסרת הקצאה, סגירה או שינוי עדיפות ע"י הסדרן לא עדכנו את הטכנאי (עדכון בזמן אמת לטכנאי + בדיקה); ה-Agent קיבל אירועים גם ב-HTTP (נדחה מחוץ ל-Development + בדיקה); הרשאת `/api/technicians` ב-README תוקנה.
 * **חבילת `Microsoft.AspNetCore.SignalR.Core 1.2.0` – נדחתה** (ישנה). הוחלפה ב-`FrameworkReference` ל-ASP.NET Core.
 * **אזהרות פגיעות ידועות** (SQLitePCLRaw, System.Security.Cryptography.Pkcs) **טופלו** במעבר ל-Central Package Management ועדכון גרסאות.
