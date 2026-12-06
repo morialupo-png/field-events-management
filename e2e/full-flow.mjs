@@ -5,6 +5,7 @@
 //  4. dispatcher assigns an event to a technician from the screen
 //  5. technician logs in and sees the assigned event (and only her own events)
 //  6. technician starts work; the dispatcher screen updates live
+//  7. a link to the event opened while logged out (as from a Web Push click) leads back to it after login
 // A screenshot is saved after every step (SHOTS_DIR, default screenshots/e2e).
 //
 //   node e2e/full-flow.mjs        (needs: npm install --no-save playwright; a fresh database)
@@ -83,6 +84,8 @@ try {
   await shot(tech, '05-technician-my-events');
   step(5, 'technician sees the assigned event (and not other technicians\' events)');
 
+  const eventPath = await card.getAttribute('href');
+
   // 6. Technician starts work; the dispatcher's open screen updates by itself.
   await card.click();
   await tech.getByRole('button', { name: 'התחל טיפול' }).click();
@@ -91,6 +94,21 @@ try {
   await expectStatus(disp, FLOW_EVENT, 'בטיפול');
   await shot(disp, '07-dispatcher-status-updated');
   step(6, 'status changed by technician, dispatcher screen updated live');
+
+  // 7. Not logged in (new browser session), open the event's link as a Web Push click does:
+  //    login first, then straight to that event - not to the home screen.
+  const pushCtx = await browser.newContext(ctxOpts);
+  const fromPush = await pushCtx.newPage();
+  await fromPush.goto(`${WEB}${eventPath}`);
+  await fromPush.waitForURL('**/login?returnUrl=*', { timeout: TIMEOUT });
+  await fromPush.locator('select[name="user"]').selectOption('tech2');
+  await fromPush.locator('input[name="password"]').fill('Demo123!');
+  await shot(fromPush, '08-login-from-push-link');
+  await fromPush.locator('button[type="submit"]').click();
+  await fromPush.waitForURL(`**${eventPath}`, { timeout: TIMEOUT });
+  await fromPush.getByRole('heading', { name: FLOW_EVENT }).waitFor({ timeout: TIMEOUT });
+  await shot(fromPush, '09-event-after-login');
+  step(7, 'login from an event link returned to that event');
 
   console.log(`E2E passed. Screenshots in ${SHOTS}`);
 } catch (err) {

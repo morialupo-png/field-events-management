@@ -98,7 +98,9 @@ app.MapPushEndpoints();
 app.MapHub<NotificationsHub>(NotificationsHub.Path, o => o.CloseOnAuthenticationExpiration = true);
 app.MapHealthChecks("/health");
 
-await app.Services.InitializeDatabaseAsync();
+// Demo users (known password) only outside Production.
+var seedDemoUsers = app.Environment.IsDevelopment() || app.Environment.IsEnvironment("Testing");
+await app.Services.InitializeDatabaseAsync(seedDemoUsers);
 app.Run();
 
 public partial class Program; // for WebApplicationFactory in integration tests

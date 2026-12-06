@@ -15,6 +15,13 @@ public sealed class AgentOptions
     /// <summary>Delivered rows are kept for troubleshooting, then purged.</summary>
     public TimeSpan DeliveredRetention { get; set; } = TimeSpan.FromDays(3);
 
+    /// <summary>
+    /// Reject events that reach the intake endpoint over plain HTTP (source keys and event data
+    /// travel in that request). On by default; turned off only in appsettings.Development.json
+    /// so the local demo can run over http://localhost.
+    /// </summary>
+    public bool RequireHttpsIntake { get; set; } = true;
+
     public List<SourceOptions> Sources { get; set; } = [];
 }
 

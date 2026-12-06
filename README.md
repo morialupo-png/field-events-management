@@ -23,8 +23,8 @@ FieldEvents.sln
 │   └── FieldEvents.Contracts/       חוזה Agent ↔ Server
 ├── tests/
 │   ├── FieldEvents.Domain.Tests/          42 בדיקות: State Machine, הרשאות, היסטוריה
-│   ├── FieldEvents.Api.IntegrationTests/  17 בדיקות: Flow מלא, Idempotency, הרשאות, Presence, התראות
-│   └── FieldEvents.Agent.Tests/           6 בדיקות: שרת למטה, Restart, כפילויות, Dead-letter
+│   ├── FieldEvents.Api.IntegrationTests/  19 בדיקות: Flow מלא, Idempotency, הרשאות, Presence, התראות
+│   └── FieldEvents.Agent.Tests/           8 בדיקות: שרת למטה, Restart, כפילויות, Dead-letter, HTTPS
 ├── web/                             Angular 20 (Standalone, Signals, Zoneless)
 ├── db/schema.sql                    סקריפט SQL שנוצר מה-Migration (ל-DBA)
 ├── scripts/send-event.(sh|ps1)      סימולציה של מקור חיצוני
@@ -55,7 +55,7 @@ dotnet dev-certs https --trust
 ```bash
 docker compose up -d        # או SQL Server קיים: עדכנו ConnectionStrings:FieldEvents
 ```
-ה-API מריץ את ה-Migrations וזורע משתמשי דמו בעלייה.
+ה-API מריץ את ה-Migrations בעלייה. משתמשי הדמו נוצרים רק בסביבות Development ו-Testing, לא ב-Production.
 
 **אפשרות ב' – דמו ללא התקנה (SQLite):**
 ```bash
@@ -107,7 +107,7 @@ dotnet user-secrets set "WebPush:PrivateKey" "<private>"
 
 ## בדיקות
 ```bash
-dotnet test        # 65 בדיקות: Domain, אינטגרציה (API אמיתי in-memory), אמינות Agent
+dotnet test        # 69 בדיקות: Domain, אינטגרציה (API אמיתי in-memory), אמינות Agent
 cd web && npx ng build
 ```
 בדיקות האינטגרציה רצות כברירת מחדל על SQLite. להרצה מול SQL Server (כל בדיקה יוצרת מסד זמני דרך ה-Migrations ומוחקת אותו):
@@ -121,7 +121,7 @@ dotnet test tests/FieldEvents.Api.IntegrationTests
 npm install --no-save playwright && npx playwright install chromium
 node e2e/full-flow.mjs
 ```
-התרחיש: כניסת סדרנית ← שליחת 5 אירועי הדמו דרך ה-Agent והופעתם במסך הפתוח בלי רענון ← הסטטוסים מתעדכנים במסך ← הקצאת "דיווח על נזילת מים" לרונית מתוך המסך ← רונית נכנסת ורואה רק את האירועים שלה ← רונית מתחילה טיפול ומסך הסדרנית מתעדכן בעצמו. צילום מסך בכל שלב (`screenshots/e2e`). הבדיקה רצה גם ב-GitHub Actions (job `ui-tests`).
+התרחיש: כניסת סדרנית ← שליחת 5 אירועי הדמו דרך ה-Agent והופעתם במסך הפתוח בלי רענון ← הסטטוסים מתעדכנים במסך ← הקצאת "דיווח על נזילת מים" לרונית מתוך המסך ← רונית נכנסת ורואה רק את האירועים שלה ← רונית מתחילה טיפול ומסך הסדרנית מתעדכן בעצמו ← קישור לאירוע שנפתח בלי חיבור (כמו לחיצה על התראת Push) מוביל לכניסה ואחריה ישר לאירוע. צילום מסך בכל שלב (`screenshots/e2e`). הבדיקה רצה גם ב-GitHub Actions (job `ui-tests`).
 
 צילומי הרצה (בדיקות, מסך סדרן, התאוששות אחרי נפילת ה-API, האירועים ב-SQL Server, Docker) נמצאים ב-`docs/evidence`; צילומי ה-E2E ב-`docs/evidence/e2e`.
 
@@ -138,7 +138,7 @@ node e2e/full-flow.mjs
 ## API עיקרי
 | Method | Path | הרשאה |
 |---|---|---|
-| POST | `/sources/{sourceId}/events` (Agent) | `X-Source-Key` |
+| POST | `/sources/{sourceId}/events` (Agent) | `X-Source-Key`, ‏HTTPS בלבד (HTTP מותר רק ב-Development לדמו) |
 | POST | `/api/v1/ingest/events` | Agent (`X-Agent-Id` + `X-Agent-Key`) |
 | POST | `/api/auth/login` | Anonymous (דמו) |
 | GET | `/api/events`, `/api/events/{id}` | סדרן: הכל / טכנאי: רק שלו |
@@ -148,7 +148,8 @@ node e2e/full-flow.mjs
 | PUT | `/api/events/{id}/priority` | סדרן / טכנאי (שלו) |
 | POST | `/api/events/{id}/comments` | סדרן / טכנאי (שלו) |
 | POST | `/api/events/{id}/claim-requests` | טכנאי (Stub) |
-| GET | `/api/technicians` | משתמש מחובר |
+| GET | `/api/technicians` | סדרן (כולל עומס ומצב חיבור) |
+| GET | `/api/technicians/transfer-targets` | משתמש מחובר (יעדי העברה: שם ומצב חיבור, בלי עומס) |
 | POST | `/api/push/subscriptions` | משתמש מחובר |
 | WS | `/hubs/notifications` | JWT |
 
@@ -166,6 +167,7 @@ node e2e/full-flow.mjs
 * **השוואה לטיוטה מ-ChatGPT:** נוסף Unique על `(SourceId, ExternalId)` בשרת (קו הגנה שני מפני כפילויות, עם בדיקה), ותיעוד של אובדן דיסק ב-Agent, Rotation למפתחות, מדדי ניטור ו-Transactional Outbox בשרת כשלב הבא.
 * **Code Review ותיקונים:** כשל בשליפת נמעני התראה החזיר `500` על פעולה שהצליחה (תוקן + בדיקה); Logout לא ביטל את רישום ה-Push של המכשיר (תוקן); חיבור SignalR חוזר אחרי Logout (תוקן); טעינת טכנאים מיותרת אצל טכנאי אחרי Reconnect (תוקן); חיבור SignalR פתוח לא נסגר כשתוקף הטוקן פג (תוקן + בדיקה).
 * **סקירה נוספת (ChatGPT), 7 ממצאים, כולם אומתו מול הקוד ותוקנו:** חיבור SignalR לא חזר אחרי ניתוק ארוך (תוקן, נבדק בדפדפן); מסך אירוע המשיך להציג מידע אחרי שהאירוע הועבר לטכנאי אחר (תוקן, נבדק בדפדפן); מסך אירוע לא נטען מחדש אחרי Reconnect (תוקן); `Endpoint` של Push התקבל מכל כתובת HTTPS (רשימה מותרת של שירותי Push + בדיקה); כשל בשליפת שמות אחרי שמירה החזיר שגיאה (תוקן + בדיקה); טכנאי ראה את עומס הטכנאים האחרים (נקודת קצה נפרדת להעברה + בדיקה); Jitter עקף את תקרת ה-Retry של ה-Agent (תוקן + בדיקה).
+* **סקירה שלישית (ChatGPT), 4 ממצאים + תיקון README, כולם אומתו מול הקוד ותוקנו:** משתמשי דמו נוצרו גם ב-Production (מוגבל ל-Development/Testing + בדיקה); לחיצה על התראת Push בלי חיבור הובילה אחרי הכניסה לדשבורד ולא לאירוע (`returnUrl` שמוגבל לאזור של התפקיד, נבדק ב-E2E); ביטול, הסרת הקצאה, סגירה או שינוי עדיפות ע"י הסדרן לא עדכנו את הטכנאי (עדכון בזמן אמת לטכנאי + בדיקה); ה-Agent קיבל אירועים גם ב-HTTP (נדחה מחוץ ל-Development + בדיקה); הרשאת `/api/technicians` ב-README תוקנה.
 * **חבילת `Microsoft.AspNetCore.SignalR.Core 1.2.0` – נדחתה** (ישנה). הוחלפה ב-`FrameworkReference` ל-ASP.NET Core.
 * **אזהרות פגיעות ידועות** (SQLitePCLRaw, System.Security.Cryptography.Pkcs) **טופלו** במעבר ל-Central Package Management ועדכון גרסאות.
 * **RabbitMQ בין ה-Agent לשרת – נדחה** לטובת REST + Outbox (נימוק בסעיף 3.5 במסמך הארכיטקטורה). **MediatR – נדחה** (מעט Use cases, רישיון מסחרי בגרסאות חדשות).

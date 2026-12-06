@@ -1,6 +1,6 @@
 import { Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { Router } from '@angular/router';
+import { ActivatedRoute, Router } from '@angular/router';
 import { AuthService } from '../../core/auth.service';
 
 @Component({
@@ -29,6 +29,7 @@ import { AuthService } from '../../core/auth.service';
 export class Login {
   private readonly auth = inject(AuthService);
   private readonly router = inject(Router);
+  private readonly route = inject(ActivatedRoute);
   protected userName = 'dispatcher';
   protected password = 'Demo123!';
   protected readonly error = signal<string | null>(null);
@@ -39,7 +40,7 @@ export class Login {
     this.error.set(null);
     try {
       const s = await this.auth.login(this.userName, this.password);
-      await this.router.navigateByUrl(this.auth.homeFor(s.role));
+      await this.router.navigateByUrl(this.auth.landingFor(s.role, this.route.snapshot.queryParamMap.get('returnUrl')));
     } catch {
       this.error.set('שם משתמש או סיסמה שגויים');
     } finally {

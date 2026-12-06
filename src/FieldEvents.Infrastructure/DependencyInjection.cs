@@ -40,7 +40,11 @@ public static class DependencyInjection
         return services;
     }
 
-    public static async Task InitializeDatabaseAsync(this IServiceProvider sp, CancellationToken ct = default)
+    /// <param name="seedDemoUsers">
+    /// Creates the demo users (known password). Pass true only in Development / Testing:
+    /// a Production database must never get accounts with a published password.
+    /// </param>
+    public static async Task InitializeDatabaseAsync(this IServiceProvider sp, bool seedDemoUsers, CancellationToken ct = default)
     {
         await using var scope = sp.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<FieldEventsDbContext>();
@@ -48,6 +52,7 @@ public static class DependencyInjection
             await db.Database.MigrateAsync(ct);    // versioned schema changes (migrations folder)
         else
             await db.Database.EnsureCreatedAsync(ct);
-        await DbSeeder.SeedAsync(db, ct);
+        if (seedDemoUsers)
+            await DbSeeder.SeedAsync(db, ct);
     }
 }

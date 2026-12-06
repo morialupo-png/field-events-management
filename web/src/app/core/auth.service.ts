@@ -47,6 +47,17 @@ export class AuthService {
     return role === 'Dispatcher' ? '/dispatcher' : role === 'Technician' ? '/technician' : '/login';
   }
 
+  /**
+   * Where to go after login: the requested address only if it is a local path inside this
+   * role's own area (no other origin, no other role's screens); otherwise the home screen.
+   * The event screen itself still gets 403/404 from the API for an event the user may not see.
+   */
+  landingFor(role: Role | null, returnUrl: string | null | undefined): string {
+    const home = this.homeFor(role);
+    if (!returnUrl || !returnUrl.startsWith('/') || returnUrl.startsWith('//') || returnUrl.includes('\\')) return home;
+    return returnUrl === home || returnUrl.startsWith(home + '/') ? returnUrl : home;
+  }
+
   private restore(): Session | null {
     try {
       const s = JSON.parse(sessionStorage.getItem(KEY) ?? 'null') as Session | null;

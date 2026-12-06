@@ -58,6 +58,7 @@ public sealed class EventCommands(
     public async Task FireAsync(Guid eventId, EventTrigger trigger, string? note, CancellationToken ct)
     {
         var e = await LoadAsync(eventId, ct);
+        var technicianBefore = e.AssignedTechnicianId;
         var actor = currentUser.AsActor();
         var now = clock.GetUtcNow();
 
@@ -73,15 +74,16 @@ public sealed class EventCommands(
         }
 
         await uow.SaveChangesAsync(ct);
-        await NotifyDispatchersUpdatedAsync(e, ct);
+        await NotifyDispatchersUpdatedAsync(e, ct, technicianBefore);
     }
 
     public async Task ChangePriorityAsync(Guid eventId, EventPriority priority, CancellationToken ct)
     {
         var e = await LoadAsync(eventId, ct);
+        var technicianBefore = e.AssignedTechnicianId;
         e.ChangePriority(priority, currentUser.AsActor(), clock.GetUtcNow());
         await uow.SaveChangesAsync(ct);
-        await NotifyDispatchersUpdatedAsync(e, ct);
+        await NotifyDispatchersUpdatedAsync(e, ct, technicianBefore);
     }
 
     /// <summary>Technician sends a note/update to the dispatchers about an active event.</summary>
@@ -118,8 +120,24 @@ public sealed class EventCommands(
         if (u is not { Role: UserRole.Technician, IsActive: true }) throw new DomainException("Target user is not an active technician.");
     }
 
-    private async Task NotifyDispatchersUpdatedAsync(FieldEvent e, CancellationToken ct)
+    /// <param name="technicianBefore">
+    /// The technician the event was assigned to before the action. When someone else (the
+    /// dispatcher) changed it, that technician is told too: removed from the event (unassign /
+    /// cancel / close) or the event changed (status / priority), so their screen is not left stale.
+    /// </param>
+    private async Task NotifyDispatchersUpdatedAsync(FieldEvent e, CancellationToken ct, Guid? technicianBefore = null)
     {
+        var notifyTechnician = technicianBefore is { } tb && tb != currentUser.UserId;
+        var technicianLost = e.AssignedTechnicianId != technicianBefore || e.Status is EventStatus.Cancelled or EventStatus.Completed;
+        if (notifyTechnician && technicianLost)
+        {
+            var title = e.Status == EventStatus.Cancelled ? $"האירוע בוטל: {e.Title}"
+                : e.Status == EventStatus.Completed ? $"האירוע נסגר: {e.Title}"
+                : $"ההקצאה הוסרה: {e.Title}";
+            await notifications.NotifyUsersAsync([technicianBefore!.Value], new UserNotification(
+                NotificationTypes.EventUnassigned, title, "", "/technician", new { eventId = e.Id }), ct);
+        }
+
         // Runs after the commit: a failure here (e.g. the name lookup) must not turn a saved
         // action into an error for the user. It is logged; screens reload from the API anyway.
         IReadOnlyDictionary<Guid, string> names;
@@ -134,5 +152,10 @@ public sealed class EventCommands(
         await notifications.NotifyDispatchersAsync(new UserNotification(
             NotificationTypes.EventUpdated, $"עדכון אירוע: {e.Title}", $"סטטוס: {HebrewLabels.Of(e.Status)}", $"/dispatcher/events/{e.Id}",
             e.ToSummary(names)), ct);
+
+        if (notifyTechnician && !technicianLost)
+            await notifications.NotifyUsersAsync([technicianBefore!.Value], new UserNotification(
+                NotificationTypes.EventUpdated, $"עדכון אירוע: {e.Title}", $"סטטוס: {HebrewLabels.Of(e.Status)} | עדיפות: {HebrewLabels.Of(e.Priority)}",
+                $"/technician/events/{e.Id}", e.ToSummary(names)), ct);
     }
 }
