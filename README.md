@@ -23,7 +23,7 @@ FieldEvents.sln
 │   └── FieldEvents.Contracts/       חוזה Agent ↔ Server
 ├── tests/
 │   ├── FieldEvents.Domain.Tests/          42 בדיקות: State Machine, הרשאות, היסטוריה
-│   ├── FieldEvents.Api.IntegrationTests/  24 בדיקות: Flow מלא, Idempotency, הרשאות, Presence, התראות, Web Push
+│   ├── FieldEvents.Api.IntegrationTests/  25 בדיקות: Flow מלא, Idempotency, הרשאות, העברה בין טכנאים, Presence, התראות, Web Push
 │   └── FieldEvents.Agent.Tests/           8 בדיקות: שרת למטה, Restart, כפילויות, Dead-letter, HTTPS
 ├── web/                             Angular 20 (Standalone, Signals, Zoneless)
 ├── db/schema.sql                    סקריפט SQL שנוצר מה-Migration (ל-DBA)
@@ -114,10 +114,10 @@ dotnet user-secrets set "WebPush:PrivateKey" "<private>"
 
 ## בדיקות
 ```bash
-dotnet test        # 74 בדיקות: Domain, אינטגרציה (API אמיתי in-memory), אמינות Agent
+dotnet test        # 75 בדיקות: Domain, אינטגרציה (API אמיתי in-memory), אמינות Agent
 cd web && npx ng build
 ```
-בדיקות האינטגרציה רצות כברירת מחדל על SQLite. להרצה מול SQL Server (כל בדיקה יוצרת מסד זמני דרך ה-Migrations ומוחקת אותו):
+בדיקות האינטגרציה רצות כברירת מחדל על SQLite. להרצה מול SQL Server (כל מופע של `ApiFactory`, כלומר כל מחלקת בדיקות, יוצר מסד זמני משלו דרך ה-Migrations ומוחק אותו בסיום):
 ```bash
 export FE_TEST_SQLSERVER="Server=localhost,1433;User Id=sa;Password=FieldEvents#2026;TrustServerCertificate=True"
 dotnet test tests/FieldEvents.Api.IntegrationTests
@@ -178,7 +178,7 @@ node e2e/full-flow.mjs
 * **סקירה שלישית (ChatGPT), 4 ממצאים + תיקון README, כולם אומתו מול הקוד ותוקנו:** משתמשי דמו נוצרו גם ב-Production (מוגבל ל-Development/Testing + בדיקה); לחיצה על התראת Push בלי חיבור הובילה אחרי הכניסה לדשבורד ולא לאירוע (`returnUrl` שמוגבל לאזור של התפקיד, נבדק ב-E2E); ביטול, הסרת הקצאה, סגירה או שינוי עדיפות ע"י הסדרן לא עדכנו את הטכנאי (עדכון בזמן אמת לטכנאי + בדיקה); ה-Agent קיבל אירועים גם ב-HTTP (נדחה מחוץ ל-Development + בדיקה); הרשאת `/api/technicians` ב-README תוקנה.
 * **חבילת `Microsoft.AspNetCore.SignalR.Core 1.2.0` – נדחתה** (ישנה). הוחלפה ב-`FrameworkReference` ל-ASP.NET Core.
 * **אזהרות פגיעות ידועות** (SQLitePCLRaw, System.Security.Cryptography.Pkcs) **טופלו** במעבר ל-Central Package Management ועדכון גרסאות.
-* **RabbitMQ בין ה-Agent לשרת – נדחה** לטובת REST + Outbox (נימוק בסעיף 3.5 במסמך הארכיטקטורה). **MediatR – נדחה** (מעט Use cases, רישיון מסחרי בגרסאות חדשות).
+* **RabbitMQ בין ה-Agent לשרת – נדחה** לטובת REST + Outbox (נימוק בסעיף 3.3 במסמך הארכיטקטורה). **MediatR – נדחה** (מעט Use cases, רישיון מסחרי בגרסאות חדשות).
 * **SQLite לא תומך ב-`ORDER BY DateTimeOffset`** – התגלה בבדיקות אינטגרציה ותוקן בהמרה לספק SQLite בלבד.
 * **הרצה מלאה מול SQL Server 2022 (Docker):** ה-Migrations, כל הבדיקות, וה-Flow בדפדפן (Playwright): מקור → Agent → שרת → מסך הסדרן בלי רענון, כולל כפילות (`duplicate`), מפתח שגוי (`401`) וקליטה אחרי שה-API חזר לפעול. צילומים ב-`docs/evidence`.
 
