@@ -80,7 +80,10 @@ alt="תרשים 2 · בחירת ערוץ ההתראה" />
   מהלקוח עם Push כגיבוי, טקסט Push כללי, ו-Redis לכמה שרתים.</span>
 
 <span dir="rtl">**ממומש:** מצב א' ממומש ונבדק. מצב ב' ממומש בקוד מקצה
-לקצה, אבל מסירה בפועל לדפדפן סגור לא נבדקה.</span>
+לקצה, ובדיקה אוטומטית ב-CI מאמתת את צד השרת (חתימת VAPID, והודעה מוצפנת
+עם קישור לאירוע) ואת ה-Service Worker (הצגת ההתראה, ולחיצה שפותחת את
+האירוע). מסירה בפועל דרך שירות ה-Push והצגת התראת מערכת כשהדפדפן סגור לא
+נבדקו.</span>
 
 ## 3. Agent מרכזי – איסוף והעברת אירועים
 
@@ -337,21 +340,21 @@ alt="תרשים 5 · ה-Flow מקצה לקצה" />
 
 # <span dir="rtl">חלק ג' – מה מומש ומה שלד</span>
 
-| <span dir="rtl">רכיב</span>                              | <span dir="rtl">מצב</span>          | <span dir="rtl">הערה</span>                               |
-|----------------------------------------------------------|-------------------------------------|-----------------------------------------------------------|
-| Flow מקצה לקצה                                           | <span dir="rtl">מומש ונבדק</span>   | <span dir="rtl">בדיקת אינטגרציה + הרצה בדפדפן</span>      |
-| Agent: תור, ניסיונות חוזרים, dead-letter                 | <span dir="rtl">מומש ונבדק</span>   | <span dir="rtl">8 בדיקות</span>                           |
-| <span dir="rtl">מכונת מצבים</span>                       | <span dir="rtl">מומשה ונבדקה</span> | <span dir="rtl">42 בדיקות</span>                          |
-| <span dir="rtl">הרשאות בשרת (סדרן / טכנאי)</span>        | <span dir="rtl">מומש ונבדק</span>   | <span dir="rtl">בדיקות אינטגרציה</span>                   |
-| <span dir="rtl">שיוך, העברה, סטטוס, עדיפות, הערות</span> | <span dir="rtl">מומש</span>         |                                                           |
-| <span dir="rtl">מעקב מי מחובר (Presence)</span>          | <span dir="rtl">מומש</span>         | <span dir="rtl">בזיכרון של שרת יחיד</span>                |
-| Web Push                                                 | <span dir="rtl">הקוד מלא</span>     | <span dir="rtl">מסירה לדפדפן סגור לא נבדקה</span>         |
-| <span dir="rtl">בקשת טכנאי לקחת אירוע</span>             | <span dir="rtl">שלד</span>          | <span dir="rtl">נקודת קצה בלבד</span>                     |
-| <span dir="rtl">מקור מסוג Pull</span>                    | <span dir="rtl">הדגמה</span>        | <span dir="rtl">מקור לדוגמה בלבד</span>                   |
-| <span dir="rtl">מיפוי שדות לפי מקור, החלפת מפתחות</span> | <span dir="rtl">מתוכנן</span>       | <span dir="rtl">מתואר, לא מומש</span>                     |
-| OIDC, mTLS, Redis ל-SignalR, Outbox בשרת                 | <span dir="rtl">מתוכנן</span>       | <span dir="rtl">ראו סעיפים 6–8</span>                     |
-| Pipeline ל-Azure                                         | <span dir="rtl">קובץ קיים</span>    | <span dir="rtl">לא הורץ</span>                            |
-| <span dir="rtl">מיגרציה ל-SQL Server</span>              | <span dir="rtl">קיימת</span>        | <span dir="rtl">הורצה מול SQL Server 2022 (Docker)</span> |
+| <span dir="rtl">רכיב</span>                              | <span dir="rtl">מצב</span>          | <span dir="rtl">הערה</span>                                                    |
+|----------------------------------------------------------|-------------------------------------|--------------------------------------------------------------------------------|
+| Flow מקצה לקצה                                           | <span dir="rtl">מומש ונבדק</span>   | <span dir="rtl">בדיקת אינטגרציה + הרצה בדפדפן</span>                           |
+| Agent: תור, ניסיונות חוזרים, dead-letter                 | <span dir="rtl">מומש ונבדק</span>   | <span dir="rtl">8 בדיקות</span>                                                |
+| <span dir="rtl">מכונת מצבים</span>                       | <span dir="rtl">מומשה ונבדקה</span> | <span dir="rtl">42 בדיקות</span>                                               |
+| <span dir="rtl">הרשאות בשרת (סדרן / טכנאי)</span>        | <span dir="rtl">מומש ונבדק</span>   | <span dir="rtl">בדיקות אינטגרציה</span>                                        |
+| <span dir="rtl">שיוך, העברה, סטטוס, עדיפות, הערות</span> | <span dir="rtl">מומש</span>         |                                                                                |
+| <span dir="rtl">מעקב מי מחובר (Presence)</span>          | <span dir="rtl">מומש</span>         | <span dir="rtl">בזיכרון של שרת יחיד</span>                                     |
+| Web Push                                                 | <span dir="rtl">מומש</span>         | <span dir="rtl">שרת ו-Service Worker נבדקו אוטומטית; דפדפן סגור לא נבדק</span> |
+| <span dir="rtl">בקשת טכנאי לקחת אירוע</span>             | <span dir="rtl">שלד</span>          | <span dir="rtl">נקודת קצה בלבד</span>                                          |
+| <span dir="rtl">מקור מסוג Pull</span>                    | <span dir="rtl">הדגמה</span>        | <span dir="rtl">מקור לדוגמה בלבד</span>                                        |
+| <span dir="rtl">מיפוי שדות לפי מקור, החלפת מפתחות</span> | <span dir="rtl">מתוכנן</span>       | <span dir="rtl">מתואר, לא מומש</span>                                          |
+| OIDC, mTLS, Redis ל-SignalR, Outbox בשרת                 | <span dir="rtl">מתוכנן</span>       | <span dir="rtl">ראו סעיפים 6–8</span>                                          |
+| Pipeline ל-Azure                                         | <span dir="rtl">קובץ קיים</span>    | <span dir="rtl">לא הורץ</span>                                                 |
+| <span dir="rtl">מיגרציה ל-SQL Server</span>              | <span dir="rtl">קיימת</span>        | <span dir="rtl">הורצה מול SQL Server 2022 (Docker)</span>                      |
 
 # <span dir="rtl">שימוש ב-AI</span>
 
@@ -425,16 +428,17 @@ Angular ובדיקת E2E בדפדפן. הקבצים נמצאים ב-docs/evidenc
 - <span dir="rtl">**בדיקת E2E בדפדפן (Playwright, רצה גם ב-CI):** 5
   אירועי דמו נשלחים דרך ה-Agent ומופיעים אצל הסדרן בלי רענון. הסדרן מקצה
   אירוע לטכנאית מתוך המסך, היא רואה רק את האירועים שלה ומתחילה טיפול,
-  ומסך הסדרן מתעדכן בעצמו. בסוף, קישור לאירוע שנפתח בלי חיבור (כמו
-  מהתראת Push) מוביל לכניסה ואחריה ישר לאירוע. צילום בכל שלב
-  ב-docs/evidence/e2e.</span>
+  ומסך הסדרן מתעדכן בעצמו. קישור לאירוע שנפתח בלי חיבור (כמו מהתראת
+  Push) מוביל לכניסה ואחריה ישר לאירוע. בסוף, הודעת Push שמוזרקת
+  ל-Service Worker מוצגת כהתראה, ולחיצה עליה פותחת את האירוע. צילום בכל
+  שלב ב-docs/evidence/e2e.</span>
 
 - <span dir="rtl">**תקלה אמיתית בהרצה:** ה-Agent לא הגיע לשרת (תעודת
   פיתוח לא מאושרת). האירוע נשאר בתור, ואחרי התיקון נמסר ונשמר פעם
   אחת.</span>
 
-<span dir="rtl">**1. הבדיקות האוטומטיות:** כל 69 הבדיקות עוברות, מקומית
-וב-GitHub Actions. 19 בדיקות האינטגרציה רצות ב-CI גם מול SQL Server 2022
+<span dir="rtl">**1. הבדיקות האוטומטיות:** כל 70 הבדיקות עוברות, מקומית
+וב-GitHub Actions. 20 בדיקות האינטגרציה רצות ב-CI גם מול SQL Server 2022
 אמיתי.</span>
 
 <img src="architecture-media/image6.png" style="width:6in;height:0.91636in"
