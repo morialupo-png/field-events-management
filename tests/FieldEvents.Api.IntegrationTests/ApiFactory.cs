@@ -33,10 +33,10 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Testing");
-        if (UsesSqlServer)
+        if (SqlServerBase is { } sqlServerBase && !string.IsNullOrWhiteSpace(sqlServerBase))
         {
             builder.UseSetting("Database:Provider", "SqlServer");
-            builder.UseSetting("ConnectionStrings:FieldEvents", $"{SqlServerBase.TrimEnd(';')};Database={_sqlDbName}");
+            builder.UseSetting("ConnectionStrings:FieldEvents", $"{sqlServerBase.TrimEnd(';')};Database={_sqlDbName}");
         }
         else
         {
