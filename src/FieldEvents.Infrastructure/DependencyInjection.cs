@@ -36,6 +36,7 @@ public static class DependencyInjection
 
         services.AddSingleton<IPresenceTracker, InMemoryPresenceTracker>();
         services.Configure<VapidOptions>(config.GetSection(VapidOptions.Section));
+        services.AddHttpClient(WebPushNotifier.HttpClientName);
         services.AddScoped<IPushNotifier, WebPushNotifier>();
         return services;
     }

@@ -23,7 +23,7 @@ FieldEvents.sln
 │   └── FieldEvents.Contracts/       חוזה Agent ↔ Server
 ├── tests/
 │   ├── FieldEvents.Domain.Tests/          42 בדיקות: State Machine, הרשאות, היסטוריה
-│   ├── FieldEvents.Api.IntegrationTests/  19 בדיקות: Flow מלא, Idempotency, הרשאות, Presence, התראות
+│   ├── FieldEvents.Api.IntegrationTests/  20 בדיקות: Flow מלא, Idempotency, הרשאות, Presence, התראות, Web Push
 │   └── FieldEvents.Agent.Tests/           8 בדיקות: שרת למטה, Restart, כפילויות, Dead-letter, HTTPS
 ├── web/                             Angular 20 (Standalone, Signals, Zoneless)
 ├── db/schema.sql                    סקריפט SQL שנוצר מה-Migration (ל-DBA)
@@ -105,9 +105,14 @@ dotnet user-secrets set "WebPush:PrivateKey" "<private>"
 ```
 במסך, לחצו "🔔 קבל התראות גם כשהדפדפן סגור", סגרו את הדפדפן ושלחו אירוע: תתקבל התראת מערכת, ולחיצה עליה פותחת את מסך האירוע.
 
+**מה נבדק אוטומטית ב-CI ומה לא:**
+* **צד השרת** (`WebPushDeliveryTests`): מפתחות VAPID זמניים, רישום מנוי לטכנאי, הקצאה כשהטכנאי לא מחובר. הבקשה לשירות ה-Push נלכדת במקום להישלח, ונבדקת: חתימת VAPID תקפה, וההודעה מתפענחת רק עם מפתחות המנוי ומכילה את הכותרת והקישור לאירוע.
+* **ה-Service Worker** (שלב 8 ב-E2E): הודעת Push מוצגת כהתראה, ולחיצה עליה פותחת את האירוע. ההודעה מוזרקת ל-Service Worker בתוך הדפדפן.
+* **לא נבדק:** מסירה בפועל דרך שירות ה-Push (FCM) והצגת התראת מערכת כשהדפדפן סגור לגמרי. את זה אפשר לבדוק רק במחשב אמיתי, לפי השלבים למעלה.
+
 ## בדיקות
 ```bash
-dotnet test        # 69 בדיקות: Domain, אינטגרציה (API אמיתי in-memory), אמינות Agent
+dotnet test        # 70 בדיקות: Domain, אינטגרציה (API אמיתי in-memory), אמינות Agent
 cd web && npx ng build
 ```
 בדיקות האינטגרציה רצות כברירת מחדל על SQLite. להרצה מול SQL Server (כל בדיקה יוצרת מסד זמני דרך ה-Migrations ומוחקת אותו):
@@ -121,7 +126,7 @@ dotnet test tests/FieldEvents.Api.IntegrationTests
 npm install --no-save playwright && npx playwright install chromium
 node e2e/full-flow.mjs
 ```
-התרחיש: כניסת סדרנית ← שליחת 5 אירועי הדמו דרך ה-Agent והופעתם במסך הפתוח בלי רענון ← הסטטוסים מתעדכנים במסך ← הקצאת "דיווח על נזילת מים" לרונית מתוך המסך ← רונית נכנסת ורואה רק את האירועים שלה ← רונית מתחילה טיפול ומסך הסדרנית מתעדכן בעצמו ← קישור לאירוע שנפתח בלי חיבור (כמו לחיצה על התראת Push) מוביל לכניסה ואחריה ישר לאירוע. צילום מסך בכל שלב (`screenshots/e2e`). הבדיקה רצה גם ב-GitHub Actions (job `ui-tests`).
+התרחיש: כניסת סדרנית ← שליחת 5 אירועי הדמו דרך ה-Agent והופעתם במסך הפתוח בלי רענון ← הסטטוסים מתעדכנים במסך ← הקצאת "דיווח על נזילת מים" לרונית מתוך המסך ← רונית נכנסת ורואה רק את האירועים שלה ← רונית מתחילה טיפול ומסך הסדרנית מתעדכן בעצמו ← קישור לאירוע שנפתח בלי חיבור (כמו לחיצה על התראת Push) מוביל לכניסה ואחריה ישר לאירוע ← ה-Service Worker מציג התראה על הודעת Push ולחיצה עליה פותחת את האירוע. צילום מסך בכל שלב (`screenshots/e2e`). הבדיקה רצה גם ב-GitHub Actions (job `ui-tests`).
 
 צילומי הרצה (בדיקות, מסך סדרן, התאוששות אחרי נפילת ה-API, האירועים ב-SQL Server, Docker) נמצאים ב-`docs/evidence`; צילומי ה-E2E ב-`docs/evidence/e2e`.
 

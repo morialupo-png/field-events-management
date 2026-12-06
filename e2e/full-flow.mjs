@@ -6,6 +6,8 @@
 //  5. technician logs in and sees the assigned event (and only her own events)
 //  6. technician starts work; the dispatcher screen updates live
 //  7. a link to the event opened while logged out (as from a Web Push click) leads back to it after login
+//  8. the app's Service Worker: a push message shows a notification, and clicking it opens the event
+//     (the push is dispatched inside the worker; delivery by a real push service is not part of this test)
 // A screenshot is saved after every step (SHOTS_DIR, default screenshots/e2e).
 //
 //   node e2e/full-flow.mjs        (needs: npm install --no-save playwright; a fresh database)
@@ -20,7 +22,8 @@ const RONIT = '22222222-2222-2222-2222-222222222222'; // tech2
 const FLOW_EVENT = 'דיווח על נזילת מים';               // arrives as New, assigned in step 4
 
 mkdirSync(SHOTS, { recursive: true });
-const browser = await chromium.launch({ headless: true });
+// Full Chromium in new headless mode: the headless shell has no notifications (step 8).
+const browser = await chromium.launch({ channel: 'chromium', headless: true });
 const step = (n, text) => console.log(`[${n}] ${text}`);
 const shot = (page, name) => page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true });
 
@@ -97,7 +100,7 @@ try {
 
   // 7. Not logged in (new browser session), open the event's link as a Web Push click does:
   //    login first, then straight to that event - not to the home screen.
-  const pushCtx = await browser.newContext(ctxOpts);
+  const pushCtx = await browser.newContext({ ...ctxOpts, permissions: ['notifications'] });
   const fromPush = await pushCtx.newPage();
   await fromPush.goto(`${WEB}${eventPath}`);
   await fromPush.waitForURL('**/login?returnUrl=*', { timeout: TIMEOUT });
@@ -109,6 +112,48 @@ try {
   await fromPush.getByRole('heading', { name: FLOW_EVENT }).waitFor({ timeout: TIMEOUT });
   await shot(fromPush, '09-event-after-login');
   step(7, 'login from an event link returned to that event');
+
+  // 8. Service Worker (web/public/push-sw.js), the part that runs when a push arrives.
+  //    The message has the same JSON shape the server sends (checked in WebPushDeliveryTests).
+  await fromPush.goto(`${WEB}/technician`);
+  await fromPush.locator('a.event-card').first().waitFor({ timeout: TIMEOUT });
+  await fromPush.evaluate(async () => {
+    await navigator.serviceWorker.register('/push-sw.js');
+    await navigator.serviceWorker.ready;
+    if (!navigator.serviceWorker.controller)
+      await new Promise(r => navigator.serviceWorker.addEventListener('controllerchange', r, { once: true }));
+  });
+  const sw = pushCtx.serviceWorkers().find(w => w.url().endsWith('/push-sw.js'))
+    ?? await pushCtx.waitForEvent('serviceworker', { timeout: TIMEOUT });
+  const shown = await sw.evaluate(async (url) => {
+    const message = { type: 'EventAssigned', title: 'הוקצה לך אירוע: דיווח על נזילת מים', body: 'עדיפות: גבוהה', url };
+    const push = new PushEvent('push', { data: JSON.stringify(message) });
+    let done; push.waitUntil = p => { done = p; };   // capture the handler's work, as the browser would
+    self.dispatchEvent(push);
+    await done;
+    const [n] = await self.registration.getNotifications();
+    return n && { title: n.title, body: n.body, url: n.data?.url };
+  }, eventPath);
+  if (!shown || shown.url !== eventPath || !shown.title.includes(FLOW_EVENT))
+    throw new Error(`Service Worker did not show the expected notification: ${JSON.stringify(shown)}`);
+  step(8, `notification shown by the Service Worker: "${shown.title}"`);
+
+  // Click on that notification. A synthetic click carries no user gesture, so focus() is
+  // stubbed for the test; navigation is the Service Worker's own code.
+  await Promise.all([
+    fromPush.waitForURL(`**${eventPath}`, { timeout: TIMEOUT }),
+    sw.evaluate(async () => {
+      WindowClient.prototype.focus = async function () { return this; };
+      const [n] = await self.registration.getNotifications();
+      const click = new NotificationEvent('notificationclick', { notification: n });
+      let done; click.waitUntil = p => { done = p; };
+      self.dispatchEvent(click);
+      await done;
+    })
+  ]);
+  await fromPush.getByRole('heading', { name: FLOW_EVENT }).waitFor({ timeout: TIMEOUT });
+  await shot(fromPush, '10-event-from-notification-click');
+  step(8, 'clicking the notification opened the event');
 
   console.log(`E2E passed. Screenshots in ${SHOTS}`);
 } catch (err) {

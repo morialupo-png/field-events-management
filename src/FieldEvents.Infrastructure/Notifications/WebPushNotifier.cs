@@ -46,9 +46,11 @@ public sealed class WebPushNotifier(
     IPushSubscriptionRepository subscriptions,
     IUnitOfWork uow,
     IOptions<VapidOptions> options,
+    IHttpClientFactory httpClients,
     ILogger<WebPushNotifier> logger) : IPushNotifier
 {
-    private static readonly WebPushClient Client = new();
+    /// <summary>Named HttpClient for calls to the push services (pooled handlers; replaceable in tests).</summary>
+    public const string HttpClientName = "webpush";
 
     public async Task SendToUsersAsync(IReadOnlyCollection<Guid> userIds, UserNotification n, CancellationToken ct)
     {
@@ -65,6 +67,7 @@ public sealed class WebPushNotifier(
             JsonSerializerOptions.Web);
         var details = new VapidDetails(vapid.Subject, vapid.PublicKey, vapid.PrivateKey);
         var removed = false;
+        var client = new WebPushClient(httpClients.CreateClient(HttpClientName));
 
         foreach (var s in subs)
         {
@@ -76,7 +79,7 @@ public sealed class WebPushNotifier(
             }
             try
             {
-                await Client.SendNotificationAsync(new WebPush.PushSubscription(s.Endpoint, s.P256dh, s.Auth), payload, details, ct);
+                await client.SendNotificationAsync(new WebPush.PushSubscription(s.Endpoint, s.P256dh, s.Auth), payload, details, ct);
             }
             catch (WebPushException ex) when (ex.StatusCode is HttpStatusCode.Gone or HttpStatusCode.NotFound)
             {
